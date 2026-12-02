@@ -6,6 +6,10 @@ AMR provides the management PCIe function (PF0), CPM QDMA on the user
 function (PF1), memory controllers and NoC. The PCIe host loads a flat
 RISC-V payload into RAM, releases Rocket reset and accesses the serial
 console through PF1. Both bare-metal and Linux workloads use this path.
+On VCU118, a removable SD card can carry the boot payload. On V80, the
+host can replace the payload and restart Rocket over PCIe while AMR stays
+up. The SiFive UART and Rocket JTAG debug module are also accessible from
+the PCIe host.
 
 Choosing a memory configuration
 -------------------------------
@@ -140,11 +144,27 @@ and for the userspace worker to run a cross-bank computation.
 Running on the board
 --------------------
 
-Identify the selected board's full PF1 PCI address using ``dma-ctl dev list``.
-The PF0 device ID is ``10ee:50b4`` and PF1 is ``10ee:50b5``. Follow
-the AMR administration procedure to load the compatible partial PDI through
-PF0 and start bidirectional QDMA MM queue 0 on PF1. The host account needs
-access to that queue and the PF1 ``resource2`` mapping.
+Identify the management function PF0 (``10ee:50b4``) with
+``ami_tool overview``. Find the corresponding user function PF1
+(``10ee:50b5``) and its QDMA name with ``dma-ctl dev list``. For example,
+PF0 ``41:00.0`` would pair with PF1 ``0000:41:00.1``. Load the compatible
+partial PDI through PF0 when the board is available. AMI displays the
+running device UUID and the incoming PDI parent UUID.
+
+.. code-block:: shell
+
+    sudo ami_tool pdi_program -d "$pf0" -i "$pdi"
+    sudo dma-ctl "$qdma" q list 0 1
+
+For a fresh PF1, create and start bidirectional MM queue 0. An existing
+online H2C/C2H pair is ready to use.
+
+.. code-block:: shell
+
+    sudo dma-ctl "$qdma" q add idx 0 mode mm dir bi
+    sudo dma-ctl "$qdma" q start idx 0 dir bi
+
+The host account needs access to the queue and the PF1 ``resource2`` mapping.
 
 .. code-block:: shell
 
