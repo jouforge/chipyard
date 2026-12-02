@@ -1,0 +1,47 @@
+package chipyard.fpga.v80
+
+import org.chipsalliance.cde.config.{Config, Field}
+import freechips.rocketchip.resources.{DTSModel, DTSTimebase}
+import freechips.rocketchip.subsystem.{ExtBus, ExtMem, MasterPortParams}
+import testchipip.serdes.SerialTLKey
+
+// The first GiB is system RAM. The two uncached data banks are outside
+// Linux memory and occupy distinct DDR ranges or one PC in each HBM stack.
+case class V80Memory(systemHBM: Boolean, dataHBM: Boolean) {
+  require(!systemHBM || dataHBM)
+  val ddrBase = BigInt("60000000000", 16)
+  val hbmBase = BigInt("4000000000", 16)
+  val bankSize = BigInt(1) << 30
+  val systemBase = if (systemHBM) hbmBase else ddrBase
+  val data0Base = (if (dataHBM) hbmBase else ddrBase) + bankSize
+  val data1Base = if (dataHBM) hbmBase + 17 * bankSize else ddrBase + 2 * bankSize
+  val profile = if (systemHBM) 3 else if (dataHBM) 2 else 1
+}
+case object V80MemoryKey extends Field[V80Memory]
+
+class WithV80Memory(systemHBM: Boolean, dataHBM: Boolean) extends Config((site, here, up) => {
+  case V80MemoryKey => V80Memory(systemHBM, dataHBM)
+  case DTSModel => "chipyard,v80"
+  case DTSTimebase => BigInt(1000000)
+  case SerialTLKey => Nil
+  case ExtMem => up(ExtMem, site).map { port =>
+    port.copy(master = port.master.copy(base = 0x80000000L,
+      size = site(V80MemoryKey).bankSize, idBits = 4))
+  }
+  case ExtBus => Some(MasterPortParams(base = BigInt(1) << 32,
+    size = 2 * site(V80MemoryKey).bankSize, beatBytes = 8, idBits = 4, executable = false))
+})
+
+class WithV80Tweaks extends Config(
+  new WithV80Ports ++
+  new chipyard.config.WithNoTileClockGaters ++
+  new testchipip.soc.WithNoScratchpads ++
+  new chipyard.harness.WithAllClocksFromHarnessClockInstantiator ++
+  new chipyard.harness.WithHarnessBinderClockFreqMHz(50) ++
+  new chipyard.config.WithUniformBusFrequencies(50) ++
+  new freechips.rocketchip.subsystem.WithoutTLMonitors
+)
+
+class RocketV80Config extends Config(new WithV80Memory(false, true) ++ new WithV80ReferenceVector ++ new WithV80Tweaks ++ new chipyard.RocketConfig)
+class RocketV80DDRConfig extends Config(new WithV80Memory(false, false) ++ new WithV80ReferenceVector ++ new WithV80Tweaks ++ new chipyard.RocketConfig)
+class RocketV80HBMConfig extends Config(new WithV80Memory(true, true) ++ new WithV80ReferenceVector ++ new WithV80Tweaks ++ new chipyard.RocketConfig)
