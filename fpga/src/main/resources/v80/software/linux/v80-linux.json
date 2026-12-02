@@ -4,6 +4,12 @@
   "workdir": ".",
   "host-init": "prepare.sh",
   "overlay": "overlay",
+  "distro": {
+    "name": "br",
+    "opts": {
+      "configs": ["buildroot.config"]
+    }
+  },
   "linux": {
     "config": "linux.config",
     "modules": {}

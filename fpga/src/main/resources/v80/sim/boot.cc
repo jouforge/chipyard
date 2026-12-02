@@ -151,7 +151,9 @@ int main(int argc, char **argv) {
     auto *input = reinterpret_cast<uint32_t *>(data.backing.data + 4096);
     auto *output = reinterpret_cast<uint32_t *>(data.backing.data + gib + 4096);
     bool issued = false;
-    for (uint64_t cycle = 0; cycle < 500000000 && !context.gotFinish(); ++cycle) {
+    // Allow two simulated minutes for the complete Linux initramfs and its services.
+    const uint64_t max_cycles = linux_guest ? 120ULL * 50000000 : 500000000;
+    for (uint64_t cycle = 0; cycle < max_cycles && !context.gotFinish(); ++cycle) {
         if (cycle == 16)
             dut.aresetn = 1;
         if (cycle == 32)
