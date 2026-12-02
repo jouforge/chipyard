@@ -97,6 +97,15 @@ Set ``AMR_NO_DIMM_DCP`` to its original routed checkpoint when
 building a subsequent partial PDI. On a DIMM-equipped AMR shell, use the
 default ``V80_DIMM=1`` with the same HBM/HBM Rocket configuration.
 
+An existing card may already store the required AMC boot image in a
+different boot partition. Use ``ami_tool cfgmem_info -d "$pf0" -t primary``
+to record the active partition and compare the listed PDI size and MD5
+with the known ``amr_ospi.bin``. On a reserved, idle card, an administrator
+can use ``ami_tool device_boot -d "$pf0" -p "$partition"`` to reset the
+card into that partition. Verify its UUID and ``READY`` status before
+loading a PL image. The same command can restore the original partition
+after testing.
+
 For a temporary board test, the AMC boot image and its PL image can also
 be loaded over JTAG. This restarts the entire card and leaves its flash
 contents intact. Reserve the board and close its PCIe clients. Identify the
@@ -193,6 +202,10 @@ Identify the management function PF0 (``10ee:50b4``) with
 PF0 ``41:00.0`` would pair with PF1 ``0000:41:00.1``. Load the compatible
 partial PDI through PF0 when the board is available. AMI displays the
 running device UUID and the incoming PDI parent UUID.
+The reference AMR configures a 256 MiB prefetchable BAR2 for PF1.
+Check the assigned region with ``lspci -vs "$pf1"``. If the host exposes
+only BAR0, inspect the active AMR UUID and upstream bridge window before
+accessing the control GPIO or console.
 
 .. code-block:: shell
 
