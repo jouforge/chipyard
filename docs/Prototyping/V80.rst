@@ -103,8 +103,8 @@ default ``V80_DIMM=1`` with the same HBM/HBM Rocket configuration.
 
 An existing card may already store the required AMC boot image in a
 different boot partition. Use ``ami_tool cfgmem_info -d "$pf0" -t primary``
-to record the active partition and compare the listed PDI size and MD5
-with the known ``amr_ospi.bin``. On a reserved, idle card, an administrator
+to record the active partition and its base address. Compare the PDI size
+and MD5 with the known ``amr_ospi.bin``. On a reserved, idle card, an administrator
 can use ``ami_tool device_boot -d "$pf0" -p "$partition"`` to reset the
 card into that partition. Verify its UUID and ``READY`` status before
 loading a PL image. The same command can restore the original partition
@@ -128,6 +128,30 @@ Rescan the selected upstream bridge on the PCIe host and wait for
 ``READY`` state. A freshly enumerated QDMA PF may have zero queue pairs.
 An administrator can allocate one pair by writing ``1`` to that PF's
 ``qdma/qmax`` before starting queue 0.
+
+When returning a JTAG-loaded card to its original flash partition, AMI's
+``device_boot`` selects the partition before it resets the card. If PCIe
+stays down, connect XSDB to the same cable and inspect ``device status
+jtag_status``. Boot mode ``0000`` means the card is waiting for JTAG.
+Select the Versal target on that cable. Set ``boot_addr`` to the original
+partition's base address from the FPT and ``pmc_target`` to the PMC target
+ID on the same device. The following sequence restores OSPI mode and
+preserves the partition already selected by AMI. It follows the
+`AMD V80 OSPI boot procedure <https://github.com/Xilinx/amr/blob/c21a01b618be35511b2d88a8946bd8859639c713/deploy/scripts/prog_ospi.sh#L276-L297>`__.
+
+.. code-block:: tcl
+
+    set multiboot [mrd -force -value 0xf1110004]
+    if {($multiboot << 15) != $boot_addr} {error "Selected flash partition differs from the recorded partition"}
+    mwr -force 0xf1120000 0
+    mwr -force 0xf1260200 0x8100
+    mwr -force 0xf1260138 0
+    targets $pmc_target
+    rst
+
+Rescan the selected PCIe bridge and verify the original management UUID,
+active partition and queue allocation. On the validation card, the original
+OSPI partition became active and both functions rebound to their drivers.
 
 Implementation results
 ----------------------
