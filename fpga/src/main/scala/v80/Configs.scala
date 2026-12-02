@@ -1,6 +1,7 @@
 package chipyard.fpga.v80
 
 import org.chipsalliance.cde.config.{Config, Field}
+import freechips.rocketchip.devices.debug.DebugModuleKey
 import freechips.rocketchip.resources.{DTSModel, DTSTimebase}
 import freechips.rocketchip.subsystem.{ExtBus, ExtMem, MasterPortParams}
 import testchipip.serdes.SerialTLKey
@@ -33,6 +34,11 @@ class WithV80Memory(systemHBM: Boolean, dataHBM: Boolean) extends Config((site, 
 })
 
 class WithV80Tweaks extends Config(
+  // Keep DMI logic on the SoC clock. The ASIC debug gate otherwise creates
+  // a second FPGA clock tree on paths between the control bus and debug RAM.
+  new Config((site, here, up) => {
+    case DebugModuleKey => up(DebugModuleKey, site).map(_.copy(clockGate = false))
+  }) ++
   new WithV80Ports ++
   new chipyard.config.WithNoTileClockGaters ++
   new testchipip.soc.WithNoScratchpads ++

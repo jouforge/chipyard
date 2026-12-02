@@ -35,7 +35,9 @@ Compute bank 1          0x140000000      0x60080000000       0x4440000000
 The HBM windows use controller 0 pseudo-channel 0 for system RAM and
 controllers 0 and 8 pseudo-channel 1 for compute. The default DDR4/HBM
 configuration keeps instruction fetch and Linux memory on DDR4 while
-the reference compute master exercises HBM.
+the reference compute master exercises HBM. DDR4 uses DIMM controller port
+1 through AMR's ``M03_INI`` connection. In the DDR4/DDR4 profile,
+SmartConnect arbitrates the two Rocket AXI masters onto that physical port.
 
 Building the hardware
 ---------------------
@@ -116,6 +118,12 @@ worker as a service and enables the SiFive UART console.
     export MARSHAL_BOARD_DIR="$PWD/software/firemarshal/boards/prototype"
     workload="$v80/software/linux/v80-linux.json"
     (cd software/firemarshal && ./marshal -v -d build "$workload" && ./marshal -d install -t prototype "$workload")
+
+When using an external toolchain with additional language runtimes, pass
+a matching Buildroot fragment in the FireMarshal workload's
+``distro.opts.configs``. For a compiler that provides both Fortran and
+OpenMP the options are ``BR2_TOOLCHAIN_EXTERNAL_FORTRAN=y`` and
+``BR2_TOOLCHAIN_EXTERNAL_OPENMP=y``.
 
 The prototype installer prints the path to ``v80-linux-bin-nodisk-flat``.
 Use that file for Linux or ``$v80/software/build/v80-bare.bin`` for bare metal.
