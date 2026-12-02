@@ -116,6 +116,30 @@ Rescan the selected upstream bridge on the PCIe host and wait for
 An administrator can allocate one pair by writing ``1`` to that PF's
 ``qdma/qmax`` before starting queue 0.
 
+Implementation results
+----------------------
+
+Vivado 2026.1.1 produced the following results for the complete routed
+AMR and Rocket design. Setup and hold are the worst reported slacks
+across all constrained clocks. The Rocket clock is 50 MHz in every row.
+
+========================  ========  ==========  =====  ==========  =========
+System / compute          CLB LUTs  Flip-flops  DSP58  Setup (ns)  Hold (ns)
+========================  ========  ==========  =====  ==========  =========
+DDR4 / DDR4                 50,605      30,320     20       1.401      0.011
+HBM / HBM                   47,048      25,056     20       1.411      0.009
+DDR4 / HBM                  47,038      25,056     20       1.436      0.009
+HBM / HBM, no DIMM logic    47,047      25,056     20       1.181      0.011
+========================  ========  ==========  =====  ==========  =========
+
+The three DIMM-compatible implementations preserve the reference AMR's
+84 NoC routes and all 77 destination IDs used by those routes. The
+no-DIMM implementation has its own boot image and PL parent ID.
+Vivado's CDC report flags two CDC-11 reset fan-outs in each design.
+Both end at the first synchronizer stage of AMD SmartConnect's separate
+PF1 clock converters for the control GPIO and console. The detailed
+paths are retained in ``reports/cdc.rpt``.
+
 Building and testing software
 -----------------------------
 
