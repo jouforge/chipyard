@@ -1,0 +1,11 @@
+{
+  "name": "v80-linux",
+  "base": "br-base.json",
+  "workdir": ".",
+  "host-init": "prepare.sh",
+  "overlay": "overlay",
+  "linux": {
+    "config": "linux.config",
+    "modules": {}
+  }
+}
