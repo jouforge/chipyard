@@ -42,10 +42,30 @@ if {[llength [get_drc_violations -quiet -filter {SEVERITY == "Error" || SEVERITY
 }
 set impl [get_property DIRECTORY [get_runs impl_1]]
 write_hw_platform -fixed -force [file join [file dirname $image] v80_base.xsa]
+set bootgen [file join $::env(XILINX_VIVADO) bin bootgen]
+proc pdi_header {bootgen image report} {
+    set header [exec $bootgen -arch versal -read $image ih]
+    set fd [open $report w]
+    puts $fd $header
+    close $fd
+    if {![regexp -nocase {parent_unique_id[^:]*:\s*(0x[[:xdigit:]]+)} $header -> parent]} {
+        error "Cannot read PL parent ID from $image"
+    }
+    return $parent
+}
+set pl $impl/${proj_name}_wrapper_pld.pdi
+set parent [pdi_header $bootgen $pl $reports/pl-header.txt]
 if {$reference ne ""} {
     puts [exec python3 $resources/lock_noc.py $ref_run/v80_base_wrapper.ncr $impl/${proj_name}_wrapper.ncr]
     pr_verify -initial $reference -additional $impl/${proj_name}_wrapper_routed.dcp \
         -file $reports/amr-compatibility.rpt
+    set initial_pl $ref_run/${proj_name}_wrapper_pld.pdi
+    if {[file isfile $initial_pl] && $parent ne [pdi_header $bootgen $initial_pl $reports/reference-header.txt]} {
+        error "PL parent ID differs from the reference AMR image"
+    }
+} else {
+    file delete -force $reports/amr-compatibility.rpt $reports/reference-header.txt
 }
 file copy -force $impl/${proj_name}_wrapper_boot.pdi [file join [file dirname $image] ${proj_name}_wrapper_boot.pdi]
-file copy -force $impl/${proj_name}_wrapper_pld.pdi $image
+file copy -force $pl $image.tmp
+file rename -force $image.tmp $image
