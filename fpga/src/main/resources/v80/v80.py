@@ -125,7 +125,8 @@ class Board(contextlib.ExitStack):
         seed, cookie = rng.getrandbits(32), rng.getrandbits(32)
         values = [rng.getrandbits(32) for _ in range(words)]
         payload = struct.pack(f"<{words}I", *values)
-        wait_for(lambda: self.load(self.first, 4) in (b"\x01\0\0\0", b"\x03\0\0\0"), timeout, "worker ready")
+        wait_for(lambda: int.from_bytes(self.load(self.first, 4), "little") in (1, 3, 4),
+                 timeout, "worker ready")
         start = time.perf_counter()
         self.store(self.first + 4096, payload)
         write_sec = time.perf_counter() - start
@@ -135,7 +136,7 @@ class Board(contextlib.ExitStack):
 
         def finished():
             state, _, _, _, completed, _, elapsed = DESCRIPTOR.unpack(self.load(self.first, DESCRIPTOR.size))
-            if state == 4:
+            if state == 4 and completed == cookie:
                 raise RuntimeError(f"worker rejected request {cookie:#x}")
             return elapsed if state == 3 and completed == cookie else None
 
