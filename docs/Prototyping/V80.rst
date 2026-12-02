@@ -97,6 +97,25 @@ Set ``AMR_NO_DIMM_DCP`` to its original routed checkpoint when
 building a subsequent partial PDI. On a DIMM-equipped AMR shell, use the
 default ``V80_DIMM=1`` with the same HBM/HBM Rocket configuration.
 
+For a temporary board test, the AMC boot image and its PL image can also
+be loaded over JTAG. This restarts the entire card and leaves its flash
+contents intact. Reserve the board and close its PCIe clients. Identify the
+upstream PCIe bridge and both functions before detaching PF1 and then PF0
+on the host. Select the full cable name reported by Vivado
+``get_hw_targets``. Use the AMD firmware builder's ``amr_ospi.bin`` and
+the PL PDI from its matching design:
+
+.. code-block:: shell
+
+    vivado -mode batch -source fpga/src/main/resources/v80/load_jtag.tcl \
+        -tclargs "$hw_server" "$hw_target" "$amc_boot" "$pl_pdi"
+
+Rescan the selected upstream bridge on the PCIe host and wait for
+``ami_tool overview`` to show the expected management UUID and
+``READY`` state. A freshly enumerated QDMA PF may have zero queue pairs.
+An administrator can allocate one pair by writing ``1`` to that PF's
+``qdma/qmax`` before starting queue 0.
+
 Building and testing software
 -----------------------------
 
