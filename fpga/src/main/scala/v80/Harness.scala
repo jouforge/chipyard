@@ -62,6 +62,11 @@ class V80FPGATestHarness(implicit val p: Parameters) extends Module with HasHarn
       port.aw <> aw.io.deq
       port.ar.bits.addr := translate(ar.io.deq.bits.addr)
       port.aw.bits.addr := translate(aw.io.deq.bits.addr)
+      // PG313 requires modifiable INCR bursts for beats smaller than 16 B
+      // at an HBM NMU. Both ports address RAM, including the uncached banks.
+      // Preserve the single-beat attributes and all cache allocation hints.
+      port.ar.bits.cache := ar.io.deq.bits.cache | (ar.io.deq.bits.len.orR.asUInt << 1)
+      port.aw.bits.cache := aw.io.deq.bits.cache | (aw.io.deq.bits.len.orR.asUInt << 1)
       port.w.valid := source.w.valid && bursts.orR
       source.w.ready := port.w.ready && bursts.orR
       reads := reads + ar.io.enq.fire - (port.r.fire && port.r.bits.last)

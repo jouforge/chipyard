@@ -7,7 +7,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer
 from cocotbext.axi import AxiBus, AxiRam
 from cocotbext.axi.memory import SparseMemory
 
@@ -29,6 +29,22 @@ async def boot_and_compute(dut):
             channel.log.setLevel(logging.WARNING)
         ram.read_if.log.setLevel(logging.WARNING)
         ram.write_if.log.setLevel(logging.WARNING)
+
+    bursts = set()
+
+    async def check_nmu_channel(name, channel):
+        valid, ready, mode, length, size, cache = (
+            getattr(dut, f"{name}_{channel}{suffix}")
+            for suffix in ("valid", "ready", "burst", "len", "size", "cache"))
+        while True:
+            await RisingEdge(dut.clk)
+            if int(valid.value) and int(ready.value) and int(mode.value) == 1 and int(length.value) and int(size.value) < 4:
+                assert int(cache.value) & 2, f"{name} {channel}: unsupported non-modifiable HBM NMU burst"
+                bursts.add((name, channel))
+
+    for name in memories:
+        for channel in ("ar", "aw"):
+            cocotb.start_soon(check_nmu_channel(name, channel))
 
     await ClockCycles(dut.clk, 12)
     dut.aresetn.value = 1
@@ -100,3 +116,4 @@ async def boot_and_compute(dut):
         await wait_state(4)
         assert int.from_bytes(backing.read(first + 16, 4), "little") == 55
         await cocotb.triggers.with_timeout(banner, 3, "ms")
+    assert {("data", "ar"), ("data", "aw")} <= bursts
