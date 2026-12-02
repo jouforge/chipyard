@@ -42,6 +42,10 @@ configuration keeps instruction fetch and Linux memory on DDR4 while
 the reference compute master exercises HBM. DDR4 uses DIMM controller port
 1 through AMR's ``M03_INI`` connection. In the DDR4/DDR4 profile,
 SmartConnect arbitrates the two Rocket AXI masters onto that physical port.
+Both AXI masters mark multi-beat transactions as modifiable. This allows
+the HBM NoC master unit to convert narrow incrementing bursts, including
+the 64-byte transfers from the reference compute master. See the
+`Versal NoC AXI considerations <https://docs.amd.com/r/en-US/pg313-network-on-chip/AXI-Considerations>`__.
 
 Building the hardware
 ---------------------
@@ -135,10 +139,10 @@ across all constrained clocks. The Rocket clock is 50 MHz in every row.
 ========================  ========  ==========  =====  ==========  =========
 System / compute          CLB LUTs  Flip-flops  DSP58  Setup (ns)  Hold (ns)
 ========================  ========  ==========  =====  ==========  =========
-DDR4 / DDR4                 50,605      30,320     20       1.401      0.011
-HBM / HBM                   47,048      25,056     20       1.411      0.009
-DDR4 / HBM                  47,038      25,056     20       1.436      0.009
-HBM / HBM, no DIMM logic    47,047      25,056     20       1.181      0.011
+DDR4 / DDR4                 50,614      30,344     20       1.479      0.012
+HBM / HBM                   47,036      25,058     20       1.482      0.007
+DDR4 / HBM                  47,061      25,058     20       1.455      0.011
+HBM / HBM, no DIMM logic    47,059      25,058     20       1.383      0.011
 ========================  ========  ==========  =====  ==========  =========
 
 The three DIMM-compatible implementations preserve the reference AMR's
@@ -148,6 +152,9 @@ Vivado's CDC report flags two CDC-11 reset fan-outs in each design.
 Both end at the first synchronizer stage of AMD SmartConnect's separate
 PF1 clock converters for the control GPIO and console. The detailed
 paths are retained in ``reports/cdc.rpt``.
+The timing reports show zero unclocked register or latch pins. Vivado
+excludes 56 pins from maximum-delay analysis because of constant clocks
+in both the original AMR design and the four builds.
 
 Building and testing software
 -----------------------------
@@ -169,7 +176,12 @@ halt, program-counter access and resume.
 
 Build OpenSBI, the RISC-V Linux kernel and the Buildroot initramfs with
 Chipyard's pinned FireMarshal. The workload starts the same compute
-worker as a service and enables the SiFive UART console.
+worker as a service and enables the SiFive UART console. It uses Buildroot's
+individual BusyBox applets so that the nodisk initramfs retains Buildroot's
+SHA-crypt support for console login. Start with a fresh Buildroot output
+directory when switching from a build with monolithic BusyBox. Buildroot's
+incremental installer can preserve the earlier applet symlinks. In the
+resulting root filesystem, ``/bin/login`` is a RISC-V executable.
 
 .. code-block:: shell
 
@@ -177,8 +189,8 @@ worker as a service and enables the SiFive UART console.
     workload="$v80/software/linux/v80-linux.json"
     (cd software/firemarshal && ./marshal -v -d build "$workload" && ./marshal -d install -t prototype "$workload")
 
-When using an external toolchain with additional language runtimes, pass
-a matching Buildroot fragment in the FireMarshal workload's
+When using an external toolchain with additional language runtimes, append
+a matching Buildroot fragment to the FireMarshal workload's
 ``distro.opts.configs``. For a compiler that provides both Fortran and
 OpenMP the options are ``BR2_TOOLCHAIN_EXTERNAL_FORTRAN=y`` and
 ``BR2_TOOLCHAIN_EXTERNAL_OPENMP=y``.
@@ -221,19 +233,23 @@ online H2C/C2H pair is ready to use.
     sudo dma-ctl "$qdma" q start idx 0 dir bi
 
 The host account needs access to the queue and the PF1 ``resource2`` mapping.
+To capture the first boot messages, open the console in a separate terminal
+before loading the payload. The console exits with Ctrl-].
 
 .. code-block:: shell
 
     python3 "$v80/v80.py" --bdf "$pf1" info
     python3 "$v80/v80.py" --bdf "$pf1" stop
     python3 "$v80/v80.py" --bdf "$pf1" memory-test
-    python3 "$v80/v80.py" --bdf "$pf1" boot "$payload"
     python3 "$v80/v80.py" --bdf "$pf1" console
+    # In the other terminal:
+    python3 "$v80/v80.py" --bdf "$pf1" boot "$payload"
     python3 "$v80/v80.py" --bdf "$pf1" test --words 1048576 --destination 0
     python3 "$v80/v80.py" --bdf "$pf1" test --words 1048576 --destination 1
 
-The console exits with Ctrl-]. On Linux, log into the prototype image
-and use ``uname -a`` and ``cat /proc/iomem`` to inspect the running system.
+The stock FireMarshal Buildroot prototype
+uses the guest account ``root`` and password ``fpga``. On Linux, use
+``uname -a`` and ``cat /proc/iomem`` to inspect the running system.
 The host verifies each 32-bit result. It reports host-to-card and
 card-to-host MiB/s, engine cycles and aggregate engine read/write MiB/s
 at 50 MHz. Destination 0 uses disjoint buffers in one bank. Destination 1
@@ -246,6 +262,36 @@ a second terminal on the PCIe host:
 
     python3 "$v80/v80.py" --bdf "$pf1" debug
     openocd -f "$v80/openocd.cfg" -c 'init; halt; reg pc; resume; shutdown'
+
+Board validation
+----------------
+
+All four implementations booted the bare-metal worker and a Linux 6.16.0
+Buildroot initramfs on an Alveo V80. Each run checked the first and last
+4 KiB of all three memory windows, halted and resumed Rocket with OpenOCD,
+logged into the Linux console and checked the running worker. Both guests
+completed single-word, burst-with-tail and 1,048,576-word requests, with
+the host checking every output word. The two large requests exercised
+the same-bank and cross-bank paths.
+
+The HBM design without DIMM logic started from its own AMC boot image
+over JTAG. Its XSA omits the socketed DDR4 controller, pins and reference
+clock. The physical DIMM remained installed during this test.
+
+The table records one Linux cross-bank run per implementation on a PCIe
+Gen4 x8 link. Each run transferred 4 MiB in each direction. The first two
+rates time the host's QDMA write and read separately. The engine rate
+counts both the 4 MiB read and the 4 MiB write over the hardware cycle
+count. This reference master processes one 64-byte burst at a time.
+
+========================  ===========  ===========  =============  ============
+System / compute          H2C (MiB/s)  C2H (MiB/s)  Engine cycles  R+W (MiB/s)
+========================  ===========  ===========  =============  ============
+DDR4 / DDR4                  1,605.72       975.12      7,302,563         54.78
+HBM / HBM                    1,399.94       859.86      3,194,852        125.20
+DDR4 / HBM                   1,705.40     1,022.39      3,194,899        125.20
+HBM / HBM, no DIMM logic     2,957.89     1,955.71      3,194,903        125.20
+========================  ===========  ===========  =============  ============
 
 Extending the platform
 ----------------------
