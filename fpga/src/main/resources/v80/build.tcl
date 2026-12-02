@@ -9,6 +9,9 @@ if {$dimm ni {0 1} || (!$dimm && (!$system_hbm || !$data_hbm))} {
     error "V80_DIMM=0 requires HBM for both system RAM and compute memory"
 }
 create_project -force $proj_name v80_project -part xcv80-lsva4737-2MHP-e-S
+if {[info exists ::env(V80_IP_CACHE)] && $::env(V80_IP_CACHE) ne ""} {
+    config_ip_cache -use_cache_location [file normalize $::env(V80_IP_CACHE)]
+}
 set_property board_part xilinx.com:v80:part0:2.0 [current_project]
 set_property segmented_configuration true [current_project]
 set_property ip_repo_paths [list $platform/ip] [current_project]

@@ -52,6 +52,8 @@ Point ``AMR_V80_BASE`` at the directory containing ``scripts/config_bd.tcl``,
 ``xdc/`` and ``ip/``. For a PL image that will run on an existing AMR boot
 partition, use the routed checkpoint **from that boot build**, together with
 its original implemented and block-design NoC solutions.
+For repeated builds, ``V80_IP_CACHE`` can point to a shared Vivado IP
+synthesis cache.
 
 .. code-block:: shell
 
