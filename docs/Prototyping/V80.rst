@@ -11,6 +11,38 @@ host can replace the payload and restart Rocket over PCIe while AMR stays
 up. The SiFive UART and Rocket JTAG debug module are also accessible from
 the PCIe host.
 
+SoC and board interfaces
+------------------------
+
+.. figure:: /_static/images/v80-interfaces.svg
+   :alt: Rocket and the reference vector master share two AXI4 memory paths into AMR. A dashed Gemmini attachment shows a possible extension. PCIe has separate DMA and control paths.
+
+   V80 interfaces in the default DDR4/HBM configuration. Arrows follow
+   requests. The dashed box shows where a future Gemmini could attach.
+
+The Chipyard harness exports **two AXI4 master ports**. Each carries
+64-bit data and 48-bit physical NoC addresses at 50 MHz. The address
+selects the port for a transaction from Rocket or a TileLink master.
+
+* ``M_MEM`` serves cacheable system RAM. In DDR4/HBM it enters the NoC
+  at ``HBM00_AXI`` and reaches the DIMM through ``M03_INI``. In HBM/HBM
+  the same initiator reaches HBM pseudo-channel 0.
+* ``M_DATA`` serves the uncached compute windows. In both HBM profiles it
+  enters the NoC at ``HBM01_AXI``. All compute banks share this one AXI4
+  port. In DDR4/DDR4 a 2-to-1 SmartConnect joins both Chipyard ports
+  before the NoC routes them to the DIMM.
+
+The stock compute engine is the reference vector TileLink master on
+``SBUS``, with control registers at ``0x40010000``. One possible Gemmini
+configuration would use Rocket's RoCC interface for commands and Gemmini's
+TileLink DMA port for data. Its DMA requests to the compute windows would
+then share ``M_DATA``. The three stock V80 configurations instantiate the
+reference vector engine.
+
+The host has its own AMR paths. PF1 QDMA reaches memory through
+``CPM_PCIE_NOC_0``. PF1 BAR2 reaches the control GPIO and UART Lite
+through ``CPM_PCIE_NOC_1``. PF0 handles card management.
+
 Choosing a memory configuration
 -------------------------------
 
@@ -69,6 +101,14 @@ the 64-byte transfers from the reference compute master. See the
 
 Building the hardware
 ---------------------
+
+In ``fpga/Makefile``, ``SUB_PROJECT=v80`` selects the Chipyard harness
+in ``fpga/src/main/scala/v80/`` and the application integration in
+``fpga/src/main/resources/v80/build.tcl``. That Tcl script sources the
+board design from ``$AMR_V80_BASE/scripts/config_bd.tcl`` and adds the SoC
+to it. VCU118 uses the board support in the separate, pinned
+``fpga/fpga-shells`` submodule. For V80, AMD AMR supplies the board
+infrastructure, pin constraints, PCIe hard block and NoC.
 
 Initialize the Chipyard FPGA tools as described in :ref:`Prototyping/General:Generating a Bitstream`.
 Use Vivado 2026.1.1 with the Versal Premium device files and V80 board
@@ -175,6 +215,19 @@ OSPI partition became active and both functions rebound to their drivers.
 
 Implementation results
 ----------------------
+
+Vivado 2026.1.1 fully routed the extended HBM designs at a 50 MHz SoC
+clock. All three had zero routing errors. The two DIMM-compatible designs
+passed ``pr_verify`` against the reference AMR checkpoint, preserving
+84 static NoC routes and 77 active destination IDs.
+
+========================  =================  ==========  =========
+System / compute          Compute HBM (GiB)  Setup (ns)  Hold (ns)
+========================  =================  ==========  =========
+DDR4 / HBM                               32       1.536      0.014
+HBM / HBM                                31       1.445      0.012
+HBM / HBM, no DIMM logic                 31       1.409      0.013
+========================  =================  ==========  =========
 
 Vivado 2026.1.1 produced the following results for the original routed
 AMR and Rocket design with two compute banks. Setup and hold are the worst
