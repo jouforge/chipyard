@@ -435,3 +435,33 @@ across quantization blocks, and the non-matrix operators. The host reference
 checks each offloaded projection output against ggml's original GGUF dot
 product. The ``PACKED`` line counts wide matrix calls and dispatches. The
 ``TOKEN`` line reports the two narrow recurrent gates separately.
+
+On the 50 MHz HBM board, two independent ``NEW 2+2=`` requests produced the
+token IDs ``19 198 17``. Each forward pass recorded 151 wide projections
+(72 FFN, 54 recurrent-layer, 24 attention and one vocabulary output), 183,424
+wide dispatches and the original 36 narrow gate projections. The following
+times use host-observed UART arrivals, except for the decode and operator
+rows, which average guest timings over four one-token decode steps.
+
+.. csv-table::
+   :header: "Measurement", "Embedded resident (s)", "External + Gemmini (s)"
+
+   "Upload start to verified reset release", "1.611", "5.298"
+   "Upload start to Linux /init", "108.069", "54.881"
+   "Upload start to model ready", "257.358", "197.848"
+   "Upload start to first token", "779.847", "366.487"
+   "Upload start to third token", "1,156.692", "474.167"
+   "Second request to first token", "522.865", "104.767"
+   "Second request to third token", "899.717", "212.442"
+   "Mean single-token decode", "188.408", "53.819"
+   "FFN projections per decode token", "56.434", "14.887"
+   "Vocabulary projection per decode token", "70.587", "13.816"
+
+The Linux image shrank from 609,771,016 to 45,637,128 bytes. The separate
+1.5 GiB model filesystem contains the original GGUF and 845,238,336 bytes of
+packed matrices and metadata. This increases total cold transfer size.
+QDMA readback took 0.105 s for Linux and 3.535 s for the model filesystem.
+The first four-token forward took 168.609 s and the second took 104.226 s
+with the model already resident. The timings start at image upload or request
+submission and exclude JTAG programming and offline matrix packing.
+:download:`Download the six forward-pass profiles <v80-qwen-external-operators.csv>`.
