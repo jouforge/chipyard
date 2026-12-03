@@ -1,0 +1,15 @@
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -24,4 +24,5 @@
+ #include <cassert>
+ #include <cfloat>
++#include <cstdlib>
+ #include <cstdint>
+ #include <cstring>
+@@ -1484,3 +1485,5 @@
+
+-    ml.init_mappings(true, use_mlock ? &pimpl->mlock_mmaps : nullptr);
++    // The external V80 workload reads dense matrices from the Gemmini sidecar.
++    const bool prefetch = std::getenv("V80_PACKED_WEIGHTS") == nullptr;
++    ml.init_mappings(prefetch, use_mlock ? &pimpl->mlock_mmaps : nullptr);
+     pimpl->mappings.reserve(ml.mappings.size());

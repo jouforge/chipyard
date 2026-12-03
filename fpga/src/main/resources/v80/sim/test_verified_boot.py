@@ -37,6 +37,40 @@ class MemoryBoard:
 
 
 class VerifiedBootTest(unittest.TestCase):
+    def test_external_weights_verified_in_separate_range(self):
+        class SparseBoard(MemoryBoard):
+            def __init__(self):
+                super().__init__(0)
+                self.capacity = 32 * v80.GIB
+                self.pages = {}
+
+            def store(self, address, data):
+                self.pages[address] = data
+
+            def load(self, address, length):
+                return self.pages[address][:length]
+
+        board = SparseBoard()
+        with TemporaryDirectory() as tmp:
+            image, weights = Path(tmp) / "linux", Path(tmp) / "weights"
+            image.write_bytes(b"linux")
+            weights.write_bytes(b"weights")
+            kernel_digest = hashlib.sha256(image.read_bytes()).hexdigest()
+            weights_digest = hashlib.sha256(weights.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(ValueError, "both build digests"):
+                v80.Board.boot(board, image, None, weights, weights_digest)
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                v80.Board.boot(board, image, kernel_digest, weights, "0" * 64)
+            self.assertEqual(board.control[0], 0)
+            v80.Board.boot(board, image, kernel_digest, weights, weights_digest)
+            self.assertEqual(board.control[0], 1)
+            self.assertEqual(board.pages, {board.system: b"linux",
+                                          board.system + 30 * v80.GIB: b"weights"})
+            with weights.open("ab") as stream:
+                stream.truncate(2 * v80.GIB + 1)
+            with self.assertRaisesRegex(ValueError, "does not fit"):
+                v80.Board.boot(board, image, kernel_digest, weights, weights_digest)
+
     def test_readback_before_reset_release(self):
         payload = bytes(range(251)) * (v80.CHUNK // 251 + 2)
         digest = hashlib.sha256(payload).hexdigest()
