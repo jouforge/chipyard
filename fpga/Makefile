@@ -214,7 +214,7 @@ V80_EXPECT_PROFILE ?= $(v80_profile_$(CONFIG))
 .PHONY: v80-smoke v80-jtag-smoke
 v80-jtag-smoke: v80_test_args := MODULE=test_debug COCOTB_RESULTS_FILE="$(build_dir)/v80_sim/debug.xml"
 v80-smoke v80-jtag-smoke: $(sim_common_files)
-	$(MAKE) -C $(v80_src)/software bare
+	$(MAKE) -C $(v80_src)/software bare bank-probe
 	V80_EXPECT_PROFILE=$(V80_EXPECT_PROFILE) $(MAKE) -C $(v80_src)/sim FILELIST="$(sim_common_files)" $(v80_test_args) check
 
 v80_boot_model := $(build_dir)/v80_boot/Vv80_soc

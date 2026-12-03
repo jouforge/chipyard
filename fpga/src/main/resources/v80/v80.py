@@ -43,8 +43,15 @@ class Board(contextlib.ExitStack):
                 raise ValueError(f"unexpected Chipyard ID at PF1 BAR2: {status:#010x}")
             self.serial = self.map_words(self.bar, CONSOLE)
             self.system = HBM if self.profile == 3 else DDR
-            self.first = (DDR if self.profile == 1 else HBM) + GIB
-            self.second = DDR + 2*GIB if self.profile == 1 else HBM + 17*GIB
+            if self.profile == 1:
+                self.banks = [DDR + GIB, DDR + 2*GIB]
+            elif status & (1 << 6):
+                remap = {0: 1, 1: 17, 17: 31, 31: 0}
+                count = 32 if self.profile == 2 else 31
+                self.banks = [HBM + remap.get(i, i)*GIB for i in range(count)]
+            else:
+                self.banks = [HBM + GIB, HBM + 17*GIB]
+            self.first, self.second = self.banks[:2]
             if dma:
                 queues = list(pci.glob("qdma-pf/qdma*-MM-0"))
                 if len(queues) != 1:
@@ -90,7 +97,7 @@ class Board(contextlib.ExitStack):
         if self.control[2] & 2:
             raise ValueError("hold Rocket in reset with the stop command before testing system RAM")
         rng = random.Random(0x563830)
-        pages = [base + offset for base in (self.system, self.first, self.second)
+        pages = [base + offset for base in [self.system, *self.banks]
                  for offset in (0, GIB - 4096)]
         saved = {page: self.load(page, 4096) for page in pages}
         expected = {page: rng.randbytes(4096) for page in pages}
@@ -101,7 +108,7 @@ class Board(contextlib.ExitStack):
             for page in pages:
                 if self.load(page, 4096) != expected[page]:
                     raise ValueError(f"address or data mismatch at NoC address {page:#x}")
-        print(f"PASS profile={self.profile} first and last 4 KiB of system RAM and both compute banks")
+        print(f"PASS profile={self.profile} first and last 4 KiB of system RAM and {len(self.banks)} compute banks")
 
     def boot(self, path):
         size = path.stat().st_size
@@ -223,7 +230,8 @@ def main():
         if args.command == "console":
             board.lock_register(CONSOLE)
         if args.command == "info":
-            print(f"profile={board.profile} system={board.system:#x} bank0={board.first:#x} bank1={board.second:#x}")
+            print(f"profile={board.profile} system={board.system:#x} bank0={board.first:#x} bank1={board.second:#x} "
+                  f"compute_GiB={len(board.banks)}")
         elif args.command == "boot":
             board.boot(args.payload)
         elif args.command == "stop":

@@ -3,8 +3,9 @@ ELF_PREFIX ?= riscv64-unknown-elf-
 LINUX_PREFIX ?= riscv64-unknown-linux-gnu-
 CFLAGS := -O2 -Wall -Wextra -Werror
 
-.PHONY: bare linux-worker
+.PHONY: bare bank-probe linux-worker
 bare: $(OUT)/v80-bare.bin
+bank-probe: $(OUT)/v80-banks.bin
 linux-worker: $(OUT)/v80-worker
 
 $(OUT):
@@ -17,6 +18,11 @@ $(OUT)/v80-bare.elf: start.S worker.c bare.ld | $(OUT)
 
 $(OUT)/v80-bare.bin: $(OUT)/v80-bare.elf
 	$(ELF_PREFIX)objcopy -O binary $< $@
+
+$(OUT)/v80-banks.bin: ../sim/banks.S bare.ld | $(OUT)
+	$(ELF_PREFIX)gcc -march=rv64imac_zicsr -mabi=lp64 -nostdlib -nostartfiles -Wl,-T,bare.ld \
+		$< -o $(OUT)/v80-banks.elf
+	$(ELF_PREFIX)objcopy -O binary $(OUT)/v80-banks.elf $@
 
 $(OUT)/v80-worker: worker.c | $(OUT)
 	$(LINUX_PREFIX)gcc $(CFLAGS) -static $< -o $@

@@ -117,3 +117,35 @@ async def boot_and_compute(dut):
         assert int.from_bytes(backing.read(first + 16, 4), "little") == 55
         await cocotb.triggers.with_timeout(banner, 3, "ms")
     assert {("data", "ar"), ("data", "aw")} <= bursts
+
+    # Reboot into a CPU probe. Independent PCIe-side signatures expose
+    # high-address truncation, swapped channels and overlapping windows.
+    dut.control.value = 0
+    await ClockCycles(dut.clk, 64)
+    assert not int(dut.status.value) & 2
+    assert bool(int(dut.status.value) & 64) == (profile != 1)
+    if profile == 1:
+        banks = [first, second]
+    else:
+        pcs = [1, 17, *range(2, 17), 31, *range(18, 31)]
+        if profile == 2:
+            pcs.append(0)
+        banks = [hbm + pc*gib for pc in pcs]
+    for bank, base in enumerate(banks, 1):
+        backing.write(base, struct.pack("<Q", bank))
+        backing.write(base + gib - 8, struct.pack("<q", ~bank))
+    backing.write(system, Path(os.environ["V80_BANK_PROBE"]).read_bytes())
+    backing.write(first + 4096, struct.pack("<II", len(banks), 0))
+    dut.control.value = 1
+    for _ in range(1000):
+        await ClockCycles(dut.clk, 100)
+        done = int.from_bytes(backing.read(first + 4100, 4), "little")
+        if done:
+            assert done == 1, "Rocket read a signature from the wrong physical bank"
+            break
+    else:
+        raise AssertionError("Rocket did not complete the compute bank probe")
+    for bank, base in enumerate(banks, 1):
+        assert backing.read(base, 8) == struct.pack("<q", ~bank)
+        assert backing.read(base + gib - 8, 8) == struct.pack("<Q", bank)
+    dut._log.info("Rocket read and wrote both ends of %d distinct compute banks", len(banks))

@@ -14,17 +14,17 @@ the PCIe host.
 Choosing a memory configuration
 -------------------------------
 
-=======================  ============  ============================
+=======================  ============  ==================================
 Chipyard configuration   Rocket RAM    Compute input and output
-=======================  ============  ============================
+=======================  ============  ==================================
 ``RocketV80DDRConfig``   DDR4 DIMM     Two banks within the DIMM
-``RocketV80HBMConfig``   HBM           One bank in each HBM stack
-``RocketV80Config``      DDR4 DIMM     One bank in each HBM stack
-=======================  ============  ============================
+``RocketV80HBMConfig``   HBM           31 GiB across both HBM stacks
+``RocketV80Config``      DDR4 DIMM     32 GiB across both HBM stacks
+=======================  ============  ==================================
 
-The software address map is common to all profiles. Rocket and Linux see
-1 GiB of cacheable system RAM at ``0x80000000``. The compute master and
-the host share two uncached 1 GiB banks outside Linux RAM. On a machine
+Rocket and Linux see 1 GiB of cacheable system RAM at ``0x80000000``.
+Uncached compute banks occupy successive 1 GiB ranges starting at
+``0x100000000`` in Rocket's physical address space. On a machine
 running Linux, use the compute banks for host DMA. The kernel and Rocket's
 caches own system RAM after reset is released.
 
@@ -36,8 +36,28 @@ Compute bank 0          0x100000000      0x60040000000       0x4040000000
 Compute bank 1          0x140000000      0x60080000000       0x4440000000
 ======================  ===============  ==================  ==================
 
-The HBM windows use controller 0 pseudo-channel 0 for system RAM and
-controllers 0 and 8 pseudo-channel 1 for compute. The default DDR4/HBM
+The two compute addresses above preserve the worker ABI. For compute bank
+``i``, Rocket uses ``0x100000000 + i * 1 GiB``. The PCIe host uses
+``0x4000000000 + pc * 1 GiB`` when compute memory is HBM. The physical
+channel ``pc`` equals ``i`` except for the following four banks.
+
+============  ========================  =======================
+Compute bank  Physical HBM channel      Controller / local PC
+============  ========================  =======================
+0             1                         0 / 1
+1             17                        8 / 1
+17            31                        15 / 1
+31            0                         0 / 0
+============  ========================  =======================
+
+DDR4/HBM exposes banks 0 through 31, ending at Rocket address
+``0x8ffffffff``. HBM/HBM exposes banks 0 through 30, ending at
+``0x8bfffffff``, and assigns physical channel 0 exclusively to cacheable
+system RAM. In both profiles, consecutive bytes within a bank stay on one pseudo-channel.
+The PCIe ``info`` command reports the available compute capacity in GiB.
+Status bit 6 identifies the expanded map. Older images expose two compute banks.
+The reference worker continues to use banks 0 and 1. Other TileLink clients
+and software can address the entire compute region. The default DDR4/HBM
 configuration keeps instruction fetch and Linux memory on DDR4 while
 the reference compute master exercises HBM. DDR4 uses DIMM controller port
 1 through AMR's ``M03_INI`` connection. In the DDR4/DDR4 profile,
@@ -156,9 +176,9 @@ OSPI partition became active and both functions rebound to their drivers.
 Implementation results
 ----------------------
 
-Vivado 2026.1.1 produced the following results for the complete routed
-AMR and Rocket design. Setup and hold are the worst reported slacks
-across all constrained clocks. The Rocket clock is 50 MHz in every row.
+Vivado 2026.1.1 produced the following results for the original routed
+AMR and Rocket design with two compute banks. Setup and hold are the worst
+reported slacks across all constrained clocks. The Rocket clock is 50 MHz in every row.
 
 ========================  ========  ==========  =====  ==========  =========
 System / compute          CLB LUTs  Flip-flops  DSP58  Setup (ns)  Hold (ns)
@@ -186,7 +206,9 @@ Building and testing software
 From the repository root, build the flat bare-metal image and run the
 Verilator smoke test. The test requires cocotb 1.9 and cocotbext-axi 0.1.
 It runs the Rocket, applies AXI backpressure, captures the UART banner
-and checks the reference computation against software.
+and checks the reference computation against software. A second payload
+reads and writes a distinct signature at both ends of every compute bank
+and checks for a load access fault at the first address beyond the window.
 
 .. code-block:: shell
 
@@ -290,7 +312,7 @@ a second terminal on the PCIe host:
 Board validation
 ----------------
 
-All four implementations booted the bare-metal worker and a Linux 6.16.0
+All four original two-bank implementations booted the bare-metal worker and a Linux 6.16.0
 Buildroot initramfs on an Alveo V80. Each run checked the first and last
 4 KiB of all three memory windows, halted and resumed Rocket with OpenOCD,
 logged into the Linux console and checked the running worker. Both guests

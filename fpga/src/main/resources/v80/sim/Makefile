@@ -9,6 +9,7 @@ SIM_BUILD := $(dir $(FILELIST))v80_sim
 COCOTB_RESULTS_FILE := $(SIM_BUILD)/results.xml
 export PYTHONPATH := $(CURDIR):$(PYTHONPATH)
 export V80_PAYLOAD := $(V80_SRC)/software/build/v80-bare.bin
+export V80_BANK_PROBE := $(V80_SRC)/software/build/v80-banks.bin
 include $(shell cocotb-config --makefiles)/Makefile.sim
 
 .PHONY: check

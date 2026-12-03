@@ -149,7 +149,11 @@ foreach space [get_bd_addr_spaces cips/FPD_CCI_NOC_*] {
 if {$data_hbm} {
     set pins {HBM00_AXI HBM01_AXI}
     set masters {soc/M_MEM soc/M_DATA}
-    set targets [list [expr {$system_hbm ? "HBM0_PORT0" : "M03_INI"}] {HBM0_PORT2 HBM8_PORT2}]
+    set data_targets {}
+    foreach pc $data_hbm_pcs {
+        lappend data_targets [format "HBM%d_PORT%d" [expr {$pc / 2}] [expr {2 * ($pc % 2)}]]
+    }
+    set targets [list [expr {$system_hbm ? "HBM0_PORT0" : "M03_INI"}] $data_targets]
 } else {
     ip smartconnect memory_mux
     set_property -dict {CONFIG.NUM_SI 2 CONFIG.NUM_MI 1} [get_bd_cells memory_mux]
@@ -178,8 +182,10 @@ foreach {src hbm} [list soc/M_MEM $system_hbm soc/M_DATA $data_hbm] {
     } elseif {$src eq "soc/M_MEM"} {
         map_range $src $noc/HBM00_AXI/HBM0_PC0 0x4000000000 1G
     } else {
-        map_range $src $noc/HBM01_AXI/HBM0_PC1 0x4040000000 1G
-        map_range $src $noc/HBM01_AXI/HBM8_PC1 0x4440000000 1G
+        foreach pc $data_hbm_pcs {
+            set seg [format "%s/HBM01_AXI/HBM%d_PC%d" $noc [expr {$pc / 2}] [expr {$pc % 2}]]
+            map_range $src $seg [format "0x%X" [expr {0x4000000000 + ($pc << 30)}]] 1G
+        }
     }
 }
 validate_bd_design

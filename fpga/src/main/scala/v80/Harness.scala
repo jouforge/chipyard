@@ -1,7 +1,7 @@
 package chipyard.fpga.v80
 
 import chisel3._
-import chisel3.util.{Cat, Queue}
+import chisel3.util.{Cat, MuxLookup, Queue}
 import scala.collection.mutable.ArrayBuffer
 import org.chipsalliance.cde.config.Parameters
 import freechips.rocketchip.amba.axi4.AXI4Bundle
@@ -36,8 +36,18 @@ class V80FPGATestHarness(implicit val p: Parameters) extends Module with HasHarn
   def memoryPort(source: AXI4Bundle, name: String, system: Boolean): Unit = {
     val port = IO(new AXI4Bundle(source.params.copy(addrBits = 48))).suggestName(name)
     def translate(addr: UInt): UInt = {
-      val bank = if (system) (layout.systemBase >> 30).U(18.W) else
-        Mux(addr(30), (layout.data1Base >> 30).U(18.W), (layout.data0Base >> 30).U(18.W))
+      val bank = if (system) {
+        (layout.systemBase >> 30).U(18.W)
+      } else if (layout.dataHBM) {
+        val index = addr(34, 30) - (layout.computeBase >> 30).U(5.W)
+        val remap = layout.hbmPCs.zipWithIndex.collect {
+          case (pc, i) if pc != i => i.U -> pc.U(5.W)
+        }
+        val pc = MuxLookup(index, index)(remap)
+        Cat((layout.hbmBase >> 35).U(13.W), pc)
+      } else {
+        Mux(addr(30), ((layout.ddrBase >> 30) + 2).U(18.W), ((layout.ddrBase >> 30) + 1).U(18.W))
+      }
       Cat(bank, addr(29, 0))
     }
     port <> source
@@ -79,6 +89,7 @@ class V80FPGATestHarness(implicit val p: Parameters) extends Module with HasHarn
   ElaborationArtefacts.add("v80.tcl",
     s"set system_hbm ${if (layout.systemHBM) 1 else 0}\n" +
     s"set data_hbm ${if (layout.dataHBM) 1 else 0}\n" +
+    s"set data_hbm_pcs {${if (layout.dataHBM) layout.hbmPCs.mkString(" ") else ""}}\n" +
     s"set clock_mhz $referenceClockFreqMHz\n")
   instantiateChipTops()
   require(idlePorts.size == 2, "V80 needs one system AXI port and one compute AXI port")

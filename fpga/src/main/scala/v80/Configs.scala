@@ -6,16 +6,23 @@ import freechips.rocketchip.resources.{DTSModel, DTSTimebase}
 import freechips.rocketchip.subsystem.{ExtBus, ExtMem, MasterPortParams}
 import testchipip.serdes.SerialTLKey
 
-// The first GiB is system RAM. The two uncached data banks are outside
-// Linux memory and occupy distinct DDR ranges or one PC in each HBM stack.
+// The first two compute banks keep their original physical addresses.
+// Place HBM PC 0 last so it can instead serve as cacheable system RAM.
 case class V80Memory(systemHBM: Boolean, dataHBM: Boolean) {
   require(!systemHBM || dataHBM)
   val ddrBase = BigInt("60000000000", 16)
   val hbmBase = BigInt("4000000000", 16)
   val bankSize = BigInt(1) << 30
   val systemBase = if (systemHBM) hbmBase else ddrBase
-  val data0Base = (if (dataHBM) hbmBase else ddrBase) + bankSize
-  val data1Base = if (dataHBM) hbmBase + 17 * bankSize else ddrBase + 2 * bankSize
+  val computeBase = BigInt(1) << 32
+  val dataBanks = if (!dataHBM) 2 else if (systemHBM) 31 else 32
+  val hbmPCs = (0 until dataBanks).map {
+    case 0 => 1
+    case 1 => 17
+    case 17 => 31
+    case 31 => 0
+    case bank => bank
+  }
   val profile = if (systemHBM) 3 else if (dataHBM) 2 else 1
 }
 case object V80MemoryKey extends Field[V80Memory]
@@ -29,8 +36,10 @@ class WithV80Memory(systemHBM: Boolean, dataHBM: Boolean) extends Config((site, 
     port.copy(master = port.master.copy(base = 0x80000000L,
       size = site(V80MemoryKey).bankSize, idBits = 4))
   }
-  case ExtBus => Some(MasterPortParams(base = BigInt(1) << 32,
-    size = 2 * site(V80MemoryKey).bankSize, beatBytes = 8, idBits = 4, executable = false))
+  case ExtBus =>
+    val layout = site(V80MemoryKey)
+    Some(MasterPortParams(base = layout.computeBase, size = layout.dataBanks * layout.bankSize,
+      beatBytes = 8, idBits = 4, executable = false))
 })
 
 class WithV80Tweaks extends Config(

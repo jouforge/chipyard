@@ -160,8 +160,8 @@ module v80_soc (
   wire [1:0] profile;
   wire running;
 
-  // Bits 31:8 identify Chipyard. Bits 5:4 identify the memory profile.
-  assign status = {24'h435938, 2'b0, profile, 2'b0, running, tdo};
+  // Bit 6 advertises the full HBM map on either HBM data profile.
+  assign status = {24'h435938, 1'b0, profile[1], profile, 2'b0, running, tdo};
 
   V80FPGATestHarness rocket (
     .clock(clk),

@@ -40,22 +40,20 @@ struct Port {
 
 struct Memory {
     static backing_data_t allocate(size_t size) {
-        void *p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        void *p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         if (p == MAP_FAILED)
             throw std::runtime_error("reserving simulated RAM");
         return {static_cast<uint8_t *>(p), size};
     }
-    Memory(Port port, uint64_t first, uint64_t second = 0)
-        : port(port), first(first), second(second), backing(allocate(second ? 2 * gib : gib)),
+    Memory(Port port, uint64_t first, size_t banks = 1)
+        : port(port), first(first), backing(allocate(banks * gib)),
           axi(0, backing.size, 8, 64, backing) {}
 
     uint64_t offset(uint64_t address, bool valid) const {
         if (!valid)
             return 0;
-        if (address >= first && address - first < gib)
+        if (address >= first && address - first < backing.size)
             return address - first;
-        if (second && address >= second && address - second < gib)
-            return gib + address - second;
         throw std::runtime_error("Rocket AXI address outside configured memory windows");
     }
     void drive() {
@@ -77,7 +75,7 @@ struct Memory {
                  port.awlen, port.wvalid, port.wstrb, &port.wdata, port.wlast, port.rready, port.bready);
     }
     Port port;
-    uint64_t first, second;
+    uint64_t first;
     backing_data_t backing;
     mm_magic_t axi;
 };
@@ -136,8 +134,11 @@ int main(int argc, char **argv) {
     if (profile < 1 || profile > 3)
         throw std::runtime_error("invalid V80 profile");
     Memory ram(PORT(dut, mem), profile == 3 ? hbm : ddr);
-    Memory data(PORT(dut, data), (profile == 1 ? ddr : hbm) + gib,
-                profile == 1 ? ddr + 2 * gib : hbm + 17 * gib);
+    const uint64_t bank0 = (profile == 1 ? ddr : hbm) + gib;
+    const uint64_t bank1 = profile == 1 ? ddr + 2 * gib : hbm + 17 * gib;
+    const uint64_t dataStart = profile == 2 ? hbm : bank0;
+    const uint64_t dataEnd = profile == 1 ? ddr + 3 * gib : hbm + 32 * gib;
+    Memory data(PORT(dut, data), dataStart, (dataEnd - dataStart) / gib);
     std::ifstream image(argv[2], std::ios::binary | std::ios::ate);
     auto bytes = image.tellg();
     if (bytes <= 0 || bytes > static_cast<std::streamoff>(gib))
@@ -147,9 +148,9 @@ int main(int argc, char **argv) {
     if (!image)
         throw std::runtime_error("loading flat payload");
     Serial serial;
-    auto *mail = reinterpret_cast<uint32_t *>(data.backing.data);
-    auto *input = reinterpret_cast<uint32_t *>(data.backing.data + 4096);
-    auto *output = reinterpret_cast<uint32_t *>(data.backing.data + gib + 4096);
+    auto *mail = reinterpret_cast<uint32_t *>(data.backing.data + data.offset(bank0, true));
+    auto *input = reinterpret_cast<uint32_t *>(data.backing.data + data.offset(bank0 + 4096, true));
+    auto *output = reinterpret_cast<uint32_t *>(data.backing.data + data.offset(bank1 + 4096, true));
     bool issued = false;
     // Allow two simulated minutes for the complete Linux initramfs and its services.
     const uint64_t max_cycles = linux_guest ? 120ULL * 50000000 : 500000000;
