@@ -18,6 +18,8 @@ const char *v80_tile_backend(void);
 struct v80_tile *v80_open_tile(void);
 void v80_mul_tile(struct v80_tile *tile, unsigned tokens);
 void v80_close_tile(struct v80_tile *tile);
+void v80_profile_begin(void);
+void v80_profile_report(unsigned step);
 extern uint64_t v80_projection_calls, v80_projection_tiles;
 #ifdef __cplusplus
 }

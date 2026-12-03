@@ -314,3 +314,75 @@ The two decode steps averaged 0.00517 tokens/s. The full run from host image
 upload through guest exit took 2,193.471 s. Before inference, 1,004.092 s
 elapsed between the guest RAM check and completion of the 563,036,064-byte
 weight file's SHA-256 check. These measurements cover one short text prompt.
+
+Resident inference and operator timing
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The resident workload loads the model and context once, then reads one text
+command per line over the guest console. It uses the same FPGA image, GGUF
+and three-token greedy decoding limit as the regression workload. Build it
+in a separate workload directory using the fourth argument to
+``workload.sh``. After FireMarshal flattens the image, record its digest in
+the build environment and use that digest on the PCIe host.
+
+.. code-block:: shell
+
+    "$q/workload.sh" "$out/resident" "$gguf" "$out/rv/v80-qwen" resident
+    software/firemarshal/marshal -d build "$out/resident/workload.json"
+    software/firemarshal/marshal -d install -t prototype "$out/resident/workload.json"
+    image="$PWD/software/firemarshal/images/prototype/v80-native-qwen-resident/v80-native-qwen-resident-bin-nodisk-flat"
+    sha256sum "$image" > "$out/resident/image.sha256"
+    read -r digest _ < "$out/resident/image.sha256"
+    python3 "$v80/v80.py" --bdf "$pf1" boot "$image" --sha256 "$digest" --timeout 900 --expect QWEN_RESIDENT_READY
+    python3 "$v80/v80.py" --bdf "$pf1" console
+
+The workload builder verifies the pinned GGUF before packaging it. The
+resident guest delegates deployment verification to the host. The verified
+boot command reads the entire uploaded image back through QDMA and compares
+its SHA-256 with the build digest while Rocket is held in reset. A mismatch
+leaves Rocket stopped. The default regression workload retains its in-guest
+weight check.
+
+At the console, enter ``NEW 2+2=`` for an independent request. A subsequent
+``NEW`` clears the previous sequence's KV and recurrent state. ``CONT +``
+appends text to the previous raw token sequence, including the last sampled
+token. Each request must fit within the configured 64-token context.
+``QUIT`` releases the model and returns control to Linux startup.
+
+The resident workload enables ``--profile``. The same option can be passed to
+a standalone ``v80-qwen`` invocation. For each forward pass, ``OP_TIME``
+reports elapsed microseconds and call counts by ggml operation, with
+matrix multiplications grouped by weight name. Fused work is charged to its
+first node. ``OP_TOTAL node_us`` sums the groups. The ``tile_call_us``
+field measures time inside the tile call, including dispatch and the final
+fence. It is already included in the two recurrent projection groups.
+``FIRST_TOKEN request_s`` includes request preparation and the first forward
+pass inside the resident process.
+
+On the 32 GiB HBM configuration at 50 MHz, QDMA read back and verified the
+609,771,016-byte resident image in 1.219 s. A deliberately incorrect digest
+left Rocket in reset. The Linux RAM check completed 129.922 s after upload
+started, and the resident process was ready at 257.358 s. The host issued
+two independent ``NEW 2+2=`` requests to that process. Both returned token
+IDs ``19 198 17``. From the start of upload, the first token arrived at
+779.847 s, compared with 1,794.965 s for the earlier in-guest SHA-256 run.
+The second request took 522.865 s from sending the command to its first token.
+
+=================================  ===================  =======================
+Measured operation                 Prefill (s)          Per decode token (s)
+=================================  ===================  =======================
+FFN up, gate and down projections  221.266              56.434
+Vocabulary output projection        70.546              70.587
+Other recurrent layer projections  158.389              40.423
+Attention projections               36.985               9.439
+Offloaded recurrent gates            0.470               0.302
+Other ggml nodes                    34.299              10.868
+Outside timed nodes                  0.439               0.355
+Total forward                      522.395              188.408
+=================================  ===================  =======================
+
+Prefill is the mean of two four-token prompts. Decode is the mean of the
+four subsequent one-token steps. The two gate groups include a mean of
+0.033 s per decode step in tile calls. The resident image still packages
+the GGUF inside the Linux initramfs.
+:download:`Download timings for all six forward passes <v80-qwen-operators.csv>`.
