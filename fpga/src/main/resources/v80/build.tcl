@@ -166,6 +166,12 @@ if {$data_hbm} {
     set targets {M03_INI}
 }
 set_property -dict [list CONFIG.NUM_HBM_BLI [llength $pins] CONFIG.NUM_CLKS 10] $noc
+if {$data_hbm && !$system_hbm} {
+    # Reuse the two-bank DDR/HBM placement. With all 32 PCs reachable,
+    # unconstrained NMUs can conflict with the static AMR destination IDs.
+    set_property CONFIG.PHYSICAL_LOC NOC_NMU_HBM2E_X11Y0 [get_bd_intf_pins $noc/HBM00_AXI]
+    set_property CONFIG.PHYSICAL_LOC NOC_NMU_HBM2E_X7Y0 [get_bd_intf_pins $noc/HBM01_AXI]
+}
 set_property CONFIG.ASSOCIATED_BUSIF [join $pins :] [get_bd_pins $noc/aclk9]
 wire cpu_clock/clk_out1 $noc/aclk9
 foreach master $masters pin $pins endpoints $targets {
