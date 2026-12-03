@@ -293,3 +293,24 @@ initramfs, so the guest allocates all model and DMA buffers in normal RAM.
 The guest checks a known INT8 tile before model loading. Inference succeeds
 when all three greedy output IDs match ``19 198 17`` and every step completes
 36 projections (1,152 tiles). The first step includes all four prompt tokens.
+
+Physical validation
+~~~~~~~~~~~~~~~~~~~
+
+On an Alveo V80, both 32 GiB configurations passed the bare-metal Gemmini
+DMA test in the last GiB of memory and a Linux userspace RoCC matrix test.
+The HBM configuration also ran the Q4_0 workload above on the 50 MHz
+Rocket and Gemmini. Each step produced the same token as the host reference.
+
+=============================  =========  ===============  =====================
+Forward pass                   Token ID   V80 elapsed (s)  Gemmini matrix tiles
+=============================  =========  ===============  =====================
+Prefill (four prompt tokens)   19         527.586          1,152
+Decode (one token)             198        193.570          1,152
+Decode (one token)             17         193.437          1,152
+=============================  =========  ===============  =====================
+
+The two decode steps averaged 0.00517 tokens/s. The full run from host image
+upload through guest exit took 2,193.471 s. Before inference, 1,004.092 s
+elapsed between the guest RAM check and completion of the 563,036,064-byte
+weight file's SHA-256 check. These measurements cover one short text prompt.

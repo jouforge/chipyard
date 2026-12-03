@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 500" width="1120" height="500" role="img" aria-labelledby="title description">
   <title id="title">Chipyard and AMD AMR interfaces on V80</title>
-  <desc id="description">Rocket and optional RoCC clients share a single ExtMem AXI4 master on MBUS. At build time select DDR4 or HBM for the whole system. PCIe QDMA has independent access to the memory controller.</desc>
+  <desc id="description">Rocket and the optional Gemmini accelerator share a single ExtMem AXI4 master on MBUS. At build time select DDR4 or HBM for the whole system. PCIe QDMA has independent access to the memory controller.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M1 1 L9 5 L1 9 Z" fill="#35485a"/>
@@ -33,8 +33,8 @@
   <g text-anchor="middle">
     <text x="130" y="88" class="label">Rocket tile</text>
     <text x="130" y="108" class="detail">instruction and data accesses</text>
-    <text x="130" y="244" class="label">RoCC accelerator</text>
-    <text x="130" y="264" class="detail">Rocket RoCC control · TL DMA</text>
+    <text x="130" y="244" class="label">Gemmini (optional)</text>
+    <text x="130" y="264" class="detail">RoCC control · TileLink DMA</text>
     <text x="368" y="159" class="label">TileLink fabric</text>
     <text x="368" y="183" class="detail">MBUS / ExtMem</text>
     <text x="368" y="204" class="detail">TL-to-AXI4</text>
@@ -60,7 +60,7 @@
     <text x="762" y="100" class="port">S08_AXI</text>
     <text x="762" y="123" class="detail">NoC → M03_INI</text>
     <text x="762" y="225" class="port">HBM00_AXI</text>
-    <text x="762" y="248" class="detail">NoC → HBM</text>
+    <text x="762" y="248" class="detail">one outstanding AXI burst</text>
     <text x="990" y="100" class="label">DDR4 DIMM</text>
     <text x="990" y="123" class="detail">32 GiB of system RAM</text>
     <text x="990" y="225" class="label">HBM · 32 GiB</text>
