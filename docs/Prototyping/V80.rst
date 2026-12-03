@@ -378,7 +378,7 @@ Attention projections               36.985               9.439
 Offloaded recurrent gates            0.470               0.302
 Other ggml nodes                    34.299              10.868
 Outside timed nodes                  0.439               0.355
-Total forward                      522.395             188.408
+Total forward                      522.395              188.408
 =================================  ===================  =======================
 
 Prefill is the mean of two four-token prompts. Decode is the mean of the
