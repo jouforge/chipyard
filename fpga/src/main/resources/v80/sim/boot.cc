@@ -70,6 +70,12 @@ struct Memory {
         port.bresp = axi.b_resp();
     }
     void tick(bool reset) {
+        if (first == hbm && !reset) {
+            outstanding += (port.arvalid && port.arready) + (port.awvalid && port.awready);
+            outstanding -= (port.rvalid && port.rready && port.rlast) + (port.bvalid && port.bready);
+            if (outstanding < 0 || outstanding > 1)
+                throw std::runtime_error("HBM AXI burst limit violated");
+        }
         axi.tick(reset, port.arvalid, offset(port.araddr, port.arvalid), port.arid, port.arsize,
                  port.arlen, port.awvalid, offset(port.awaddr, port.awvalid), port.awid, port.awsize,
                  port.awlen, port.wvalid, port.wstrb, &port.wdata, port.wlast, port.rready, port.bready);
@@ -78,6 +84,7 @@ struct Memory {
     uint64_t first;
     backing_data_t backing;
     mm_magic_t axi;
+    int outstanding = 0;
 };
 
 class Serial {
