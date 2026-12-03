@@ -10,4 +10,5 @@ SECTIONS {
     . = ALIGN(16);
     .data : { *(.sdata*) *(.data*) } :data
     .bss (NOLOAD) : { *(.sbss*) *(.bss*) *(COMMON) } :data
+    PROVIDE(end = .);
 }

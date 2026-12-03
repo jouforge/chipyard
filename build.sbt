@@ -470,6 +470,10 @@ lazy val fpga_shells = (project in file("./fpga/fpga-shells"))
 lazy val chipyard_fpga = (project in file("./fpga"))
   .dependsOn(chipyard, fpga_shells)
   .settings(commonSettings)
+  .settings(Compile / unmanagedSourceDirectories ++= {
+    val gemminiConfigs = baseDirectory.value / "src" / "main" / "gemmini"
+    if (file("generators/gemmini/.git").exists) Seq(gemminiConfigs) else Seq.empty
+  })
 
 // Components of FireSim
 

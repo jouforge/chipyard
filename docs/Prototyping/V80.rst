@@ -240,3 +240,77 @@ a second terminal on the PCIe host:
 
     python3 "$v80/v80.py" --bdf "$pf1" debug
     openocd -f "$v80/openocd.cfg" -c 'init; halt; reg pc; resume; shutdown'
+
+Gemmini and Qwen3.5-0.8B
+------------------------
+
+Compose ``WithV80Gemmini`` with either of the two memory configurations.
+The upstream INT8 array has 16 rows and 16 columns, 32-bit accumulators
+and a 64-bit DMA path. The accelerator and Rocket use the same 50 MHz clock
+and access the same physical RAM through the memory bus.
+The RTL test uses weight-stationary mode, sends signed operands to the
+accelerator in the last GiB of RAM, reads its full-width DMA results and
+checks every output element.
+
+.. code-block:: shell
+
+    git submodule update --init generators/gemmini
+    git -C generators/gemmini submodule update --init software/gemmini-rocc-tests
+    git -C generators/gemmini/software/gemmini-rocc-tests submodule update --init rocc-software
+    base=RocketV80HBMConfig  # RocketV80DDRConfig selects the DIMM
+    cfg=WithV80Gemmini_$base
+    make -C fpga SUB_PROJECT=v80 CONFIG="$cfg" v80-gemmini-smoke
+    golden="$PWD/fpga/native-golden/chipyard.fpga.v80.V80FPGATestHarness.$base"
+    make -C fpga SUB_PROJECT=v80 CONFIG="$cfg" generated_src_name=native-app \
+      AMR_INITIAL_DCP="$golden/v80_project/v80_base.runs/impl_1/v80_base_wrapper_routed.dcp" bitstream
+
+The Linux workload runs Qwen3.5-0.8B with pinned llama.cpp and Q4_0 weights.
+Gemmini computes the signed integer products for the recurrent layers'
+``ssm_alpha`` and ``ssm_beta`` projections. Rocket quantizes the input and
+combines the scaled partial sums. The remaining model operators run on
+Rocket. For each forward pass the runner reports elapsed time, completed
+projections and 16-column tiles. The host reference checks the projection
+results against ggml and compares the generated token IDs for ``2+2=``.
+
+Use the RISC-V Linux compiler from the Chipyard environment. Download the
+``Qwen3.5-0.8B-Q4_0.gguf`` file from the
+`pinned GGUF release <https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/tree/1c0b5292de5ccd62235595d1557c0d70d46c3d9d>`_.
+The workload verifies the weight digest and packages the file in the Linux
+initramfs, so the guest allocates all model and DMA buffers in normal RAM.
+
+.. code-block:: shell
+
+    q="$PWD/fpga/src/main/resources/v80/software/qwen"
+    out="$PWD/v80-qwen-build"
+    "$q/build.sh" "$out"
+    "$out/host/v80-qwen" "$gguf"
+    "$q/workload.sh" "$out/workload" "$gguf" "$out/rv/v80-qwen"
+    software/firemarshal/marshal -d build "$out/workload/workload.json"
+    software/firemarshal/marshal -d install -t prototype "$out/workload/workload.json"
+    qwen_image="$PWD/software/firemarshal/images/prototype/v80-native-qwen/v80-native-qwen-bin-nodisk-flat"
+    python3 "$v80/v80.py" --bdf "$pf1" boot "$qwen_image" --timeout 10800 --expect "QWEN_CASE_DONE rc=0"
+
+The guest checks a known INT8 tile before model loading. Inference succeeds
+when all three greedy output IDs match ``19 198 17`` and every step completes
+36 projections (1,152 tiles). The first step includes all four prompt tokens.
+
+Physical validation
+~~~~~~~~~~~~~~~~~~~
+
+On an Alveo V80, both 32 GiB configurations passed the bare-metal Gemmini
+DMA test in the last GiB of memory and a Linux userspace RoCC matrix test.
+The HBM configuration also ran the Q4_0 workload above on the 50 MHz
+Rocket and Gemmini. Each step produced the same token as the host reference.
+
+=============================  =========  ===============  =====================
+Forward pass                   Token ID   V80 elapsed (s)  Gemmini matrix tiles
+=============================  =========  ===============  =====================
+Prefill (four prompt tokens)   19         527.586          1,152
+Decode (one token)             198        193.570          1,152
+Decode (one token)             17         193.437          1,152
+=============================  =========  ===============  =====================
+
+The two decode steps averaged 0.00517 tokens/s. The full run from host image
+upload through guest exit took 2,193.471 s. Before inference, 1,004.092 s
+elapsed between the guest RAM check and completion of the 563,036,064-byte
+weight file's SHA-256 check. These measurements cover one short text prompt.
