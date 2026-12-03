@@ -205,7 +205,7 @@ v80_reference := $(abspath $(AMR_INITIAL_DCP))
 # The profile ID identifies the physical memory behind ExtMem.
 v80_profile_RocketV80DDRConfig := 1
 v80_profile_RocketV80HBMConfig := 3
-V80_EXPECT_PROFILE ?= $(v80_profile_$(CONFIG))
+V80_EXPECT_PROFILE ?= $(v80_profile_$(lastword $(subst _, ,$(CONFIG))))
 .PHONY: v80-smoke v80-jtag-smoke
 v80-jtag-smoke: v80_test_args := MODULE=test_debug COCOTB_RESULTS_FILE="$(build_dir)/v80_sim/debug.xml"
 v80-smoke v80-jtag-smoke: $(sim_common_files)
@@ -218,7 +218,11 @@ $(v80_boot_model): $(sim_common_files) $(v80_src)/sim/boot.cc $(v80_src)/v80_soc
 	verilator --cc --exe --build -j $(V80_JOBS) -Wno-fatal -DPRINTF_COND=0 --top-module v80_soc \
 		--Mdir "$(@D)" -CFLAGS "-I$(v80_mm) -I$(RISCV)/include" \
 		-F "$(sim_common_files)" "$(v80_src)/v80_soc.v" "$(v80_src)/sim/boot.cc" "$(v80_mm)/mm.cc"
-.PHONY: v80-linux-smoke
+.PHONY: v80-linux-smoke v80-gemmini-smoke
+v80-gemmini-smoke: $(v80_boot_model)
+	$(MAKE) -C $(v80_src)/software gemmini-tile
+	$(v80_boot_model) gemmini $(v80_src)/software/build/v80-gemmini.bin
+
 v80-linux-smoke: $(v80_boot_model)
 	test -r "$(V80_LINUX_PAYLOAD)"
 	$(v80_boot_model) linux "$(V80_LINUX_PAYLOAD)"

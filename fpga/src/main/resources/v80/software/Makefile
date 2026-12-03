@@ -26,3 +26,16 @@ $(OUT)/v80-banks.bin: ../sim/banks.S bare.ld | $(OUT)
 
 $(OUT)/v80-worker: worker.c | $(OUT)
 	$(LINUX_PREFIX)gcc $(CFLAGS) -static $< -o $@
+
+GEMMINI_TESTS ?= $(abspath ../../../../../../generators/gemmini/software/gemmini-rocc-tests)
+.PHONY: gemmini-tile
+gemmini-tile: $(OUT)/v80-gemmini.bin
+
+$(OUT)/v80-gemmini.elf: start.S qwen/bare-tile.c qwen/v80-tile.c qwen/v80-tile.h bare.ld | $(OUT)
+	$(ELF_PREFIX)gcc -O2 -march=rv64gc -mabi=lp64d -mcmodel=medany -msmall-data-limit=0 \
+		-DV80_BARE -DV80_GEMMINI -I$(GEMMINI_TESTS) -ffunction-sections -fdata-sections \
+		-nostartfiles -Wl,--gc-sections,--no-relax,-T,bare.ld start.S qwen/bare-tile.c qwen/v80-tile.c \
+		-lm -lc -lgcc -lnosys -o $@
+
+$(OUT)/v80-gemmini.bin: $(OUT)/v80-gemmini.elf
+	$(ELF_PREFIX)objcopy -O binary $< $@

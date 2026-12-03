@@ -103,7 +103,9 @@ class Serial {
                     if (!line.empty() && line.back() == '\r') line.pop_back();
                     bare_pass |= line == "V80 bare RAM PASS";
                     linux_pass |= line == "V80 Linux RAM PASS";
-                    failed |= line == "V80 bare RAM FAIL" || line == "V80 Linux RAM FAIL";
+                    gemmini_pass |= line == "V80 Gemmini INT8 DMA PASS";
+                    failed |= line == "V80 bare RAM FAIL" || line == "V80 Linux RAM FAIL" ||
+                              line == "V80 Gemmini INT8 DMA FAIL";
                     line.clear();
                 } else {
                     line += static_cast<char>(byte);
@@ -112,7 +114,7 @@ class Serial {
             }
         }
     }
-    bool linux_banner = false, bare_pass = false, linux_pass = false, failed = false;
+    bool linux_banner = false, bare_pass = false, linux_pass = false, gemmini_pass = false, failed = false;
 
   private:
     uint64_t next = 0;
@@ -122,11 +124,13 @@ class Serial {
 };
 
 int main(int argc, char **argv) {
-    if (argc != 3 || (std::string(argv[1]) != "linux" && std::string(argv[1]) != "bare")) {
-        std::cerr << "usage: v80-boot {linux|bare} flat-payload\n";
+    if (argc != 3 || (std::string(argv[1]) != "linux" && std::string(argv[1]) != "bare" &&
+                      std::string(argv[1]) != "gemmini")) {
+        std::cerr << "usage: v80-boot {linux|bare|gemmini} flat-payload\n";
         return 2;
     }
     const bool linux_guest = std::string(argv[1]) == "linux";
+    const bool gemmini_guest = std::string(argv[1]) == "gemmini";
     VerilatedContext context;
     context.commandArgs(argc, argv);
     Vv80_soc dut(&context);
@@ -166,7 +170,9 @@ int main(int argc, char **argv) {
         serial.tick(cycle, dut.uart_tx);
         if (serial.failed)
             throw std::runtime_error("guest RAM self-test failed");
-        if (linux_guest ? (serial.linux_banner && serial.linux_pass) : serial.bare_pass) {
+        if ((linux_guest && serial.linux_banner && serial.linux_pass) ||
+            (gemmini_guest && serial.gemmini_pass) ||
+            (!linux_guest && !gemmini_guest && serial.bare_pass)) {
             std::cout << "\nPASS profile=" << profile << " guest=" << argv[1] << " cycles=" << cycle
                       << '\n';
             dut.final();

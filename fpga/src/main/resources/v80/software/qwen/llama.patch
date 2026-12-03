@@ -1,0 +1,21 @@
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -14,6 +14,7 @@
+ #include "ops.h"
+ #include "ggml.h"
+ #include "common.h"
++#include "v80-qwen-proj.h"
+
+ #if defined(_MSC_VER) || defined(__MINGW32__)
+ #include <malloc.h> // using malloc.h with MSC/MINGW
+@@ -1264,6 +1265,10 @@
+     ggml_from_float_t        const from_float           = type_traits_cpu[vec_dot_type].from_float;
+     int64_t                  const vec_dot_num_rows     = type_traits_cpu[src0->type].nrows;
+
++    if (nth == 1 && v80_qwen_projection(src0, src1, dst, from_float)) {
++        return;
++    }
++
+     GGML_ASSERT(ne0 == ne01);
+     GGML_ASSERT(ne1 == ne11);
+     GGML_ASSERT(ne2 == ne12);
