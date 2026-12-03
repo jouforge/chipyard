@@ -31,6 +31,12 @@ omits the socketed DIMM controller and its startup calibration. Each successive
 GiB maps to the next HBM pseudo-channel. The soldered AMR management memory
 remains available in both designs.
 
+The HBM port admits one outstanding AXI burst across reads and writes.
+When both addresses are valid, the harness alternates priority. A read
+releases the port on the last data beat and a write on its response.
+This limits memory-level parallelism for Rocket and DMA clients in this
+baseline. The DDR4 path retains independent read and write credits.
+
 PF1 QDMA reaches RAM independently of Rocket's caches. Write the payload
 and run destructive memory diagnostics with Rocket held in reset. Once
 released, the guest owns all RAM. Host-side reset drops guest cache state.

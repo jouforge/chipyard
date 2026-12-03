@@ -42,8 +42,20 @@ class V80FPGATestHarness(implicit val p: Parameters) extends Module with HasHarn
       val reads = RegInit(0.U(5.W))
       val writes = RegInit(0.U(5.W))
       val bursts = RegInit(0.U(5.W))
-      val acceptRead = run && !inReset && !reads.andR
-      val acceptWrite = run && !inReset && !writes.andR
+      // The HBM NMU routes a single AXI port to 32 independent destinations.
+      // Admit one burst until its RLAST or B handshake, including queued addresses.
+      val (readCredit, writeCredit) = if (layout.useHBM) {
+        val idle = !reads.orR && !writes.orR
+        val preferWrite = RegInit(false.B)
+        when (source.ar.fire) { preferWrite := true.B }
+          .elsewhen (source.aw.fire) { preferWrite := false.B }
+        (idle && (!source.aw.valid || !preferWrite),
+         idle && (!source.ar.valid || preferWrite))
+      } else {
+        (!reads.andR, !writes.andR)
+      }
+      val acceptRead = run && !inReset && readCredit
+      val acceptWrite = run && !inReset && writeCredit
       val ar = Module(new Queue(chiselTypeOf(source.ar.bits), 2))
       val aw = Module(new Queue(chiselTypeOf(source.aw.bits), 2))
       ar.io.enq.bits := source.ar.bits
