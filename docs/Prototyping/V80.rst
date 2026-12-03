@@ -358,3 +358,31 @@ field measures time inside the tile call, including dispatch and the final
 fence. It is already included in the two recurrent projection groups.
 ``FIRST_TOKEN request_s`` includes request preparation and the first forward
 pass inside the resident process.
+
+On the 32 GiB HBM configuration at 50 MHz, QDMA read back and verified the
+609,771,016-byte resident image in 1.219 s. A deliberately incorrect digest
+left Rocket in reset. The Linux RAM check completed 129.922 s after upload
+started, and the resident process was ready at 257.358 s. The host issued
+two independent ``NEW 2+2=`` requests to that process. Both returned token
+IDs ``19 198 17``. From the start of upload, the first token arrived at
+779.847 s, compared with 1,794.965 s for the earlier in-guest SHA-256 run.
+The second request took 522.865 s from sending the command to its first token.
+
+=================================  ===================  =======================
+Measured operation                 Prefill (s)          Per decode token (s)
+=================================  ===================  =======================
+FFN up, gate and down projections  221.266              56.434
+Vocabulary output projection        70.546              70.587
+Other recurrent layer projections  158.389              40.423
+Attention projections               36.985               9.439
+Offloaded recurrent gates            0.470               0.302
+Other ggml nodes                    34.299              10.868
+Outside timed nodes                  0.439               0.355
+Total forward                      522.395             188.408
+=================================  ===================  =======================
+
+Prefill is the mean of two four-token prompts. Decode is the mean of the
+four subsequent one-token steps. The two gate groups include a mean of
+0.033 s per decode step in tile calls. The resident image still packages
+the GGUF inside the Linux initramfs.
+:download:`Download timings for all six forward passes <v80-qwen-operators.csv>`.
