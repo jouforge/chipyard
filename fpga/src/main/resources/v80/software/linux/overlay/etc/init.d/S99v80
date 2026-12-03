@@ -1,5 +1,4 @@
 #!/bin/sh
 case "$1" in
-    start) /usr/bin/v80-worker & ;;
-    stop) killall v80-worker ;;
+    start) /usr/bin/v80-worker ;;
 esac

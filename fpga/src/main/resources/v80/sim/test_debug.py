@@ -19,16 +19,13 @@ async def halt_and_resume(dut):
     dut.control.value = 0
     dut.uart_rx.value = 1
     cocotb.start_soon(Clock(dut.clk, 20, units="ns").start())
-    memories = {}
-    for name in ("mem", "data"):
-        ram = AxiRam(AxiBus.from_prefix(dut, name), dut.clk, dut.aresetn,
-                     reset_active_level=False, size=1 << 48)
-        ram.read_if.log.setLevel(logging.WARNING)
-        ram.write_if.log.setLevel(logging.WARNING)
-        memories[name] = ram
+    ram = AxiRam(AxiBus.from_prefix(dut, "mem"), dut.clk, dut.aresetn,
+                 reset_active_level=False, size=1 << 48)
+    ram.read_if.log.setLevel(logging.WARNING)
+    ram.write_if.log.setLevel(logging.WARNING)
     await ClockCycles(dut.clk, 16)
     profile = (int(dut.status.value) >> 4) & 3
-    memories["mem"].write(0x4000000000 if profile == 3 else 0x60000000000,
+    ram.write(0x4000000000 if profile == 3 else 0x60000000000,
                           Path(os.environ["V80_PAYLOAD"]).read_bytes())
     dut.aresetn.value = 1
     await ClockCycles(dut.clk, 8)

@@ -1,8 +1,7 @@
 package chipyard.fpga.v80
 
 import chisel3._
-import chisel3.util.{Cat, MuxLookup, Queue}
-import scala.collection.mutable.ArrayBuffer
+import chisel3.util.Queue
 import org.chipsalliance.cde.config.Parameters
 import freechips.rocketchip.amba.axi4.AXI4Bundle
 import freechips.rocketchip.util.ElaborationArtefacts
@@ -23,7 +22,7 @@ class V80FPGATestHarness(implicit val p: Parameters) extends Module with HasHarn
   val run = IO(Input(Bool())).suggestName("run")
   val running = IO(Output(Bool())).suggestName("running")
   private val inReset = RegInit(true.B)
-  private val idlePorts = ArrayBuffer.empty[Bool]
+  private var memoryIdle: Option[Bool] = None
   running := !inReset
 
   def referenceClockFreqMHz = getHarnessBinderClockFreqMHz
@@ -31,25 +30,10 @@ class V80FPGATestHarness(implicit val p: Parameters) extends Module with HasHarn
   def referenceReset = reset.asBool || inReset
   def success = false.B
 
-  // Present the native AMR address to the NoC while keeping software's view
-  // identical for all three profiles. No burst crosses a 1 GiB bank boundary.
-  def memoryPort(source: AXI4Bundle, name: String, system: Boolean): Unit = {
-    val port = IO(new AXI4Bundle(source.params.copy(addrBits = 48))).suggestName(name)
-    def translate(addr: UInt): UInt = {
-      val bank = if (system) {
-        (layout.systemBase >> 30).U(18.W)
-      } else if (layout.dataHBM) {
-        val index = addr(34, 30) - (layout.computeBase >> 30).U(5.W)
-        val remap = layout.hbmPCs.zipWithIndex.collect {
-          case (pc, i) if pc != i => i.U -> pc.U(5.W)
-        }
-        val pc = MuxLookup(index, index)(remap)
-        Cat((layout.hbmBase >> 35).U(13.W), pc)
-      } else {
-        Mux(addr(30), ((layout.ddrBase >> 30) + 2).U(18.W), ((layout.ddrBase >> 30) + 1).U(18.W))
-      }
-      Cat(bank, addr(29, 0))
-    }
+  def memoryPort(source: AXI4Bundle): Unit = {
+    require(memoryIdle.isEmpty, "V80 requires exactly one AXI4 memory channel")
+    val port = IO(new AXI4Bundle(source.params.copy(addrBits = 48))).suggestName("mem")
+    def translate(addr: UInt): UInt = (addr + (layout.nocBase - layout.rocketBase).U(48.W))
     port <> source
     // On a host restart, finish transactions already accepted by the NoC.
     // Keep address VALID stable during backpressure and only forward write
@@ -58,8 +42,20 @@ class V80FPGATestHarness(implicit val p: Parameters) extends Module with HasHarn
       val reads = RegInit(0.U(5.W))
       val writes = RegInit(0.U(5.W))
       val bursts = RegInit(0.U(5.W))
-      val acceptRead = run && !inReset && !reads.andR
-      val acceptWrite = run && !inReset && !writes.andR
+      // The HBM NMU routes a single AXI port to 32 independent destinations.
+      // Admit one burst until its RLAST or B handshake, including queued addresses.
+      val (readCredit, writeCredit) = if (layout.useHBM) {
+        val idle = !reads.orR && !writes.orR
+        val preferWrite = RegInit(false.B)
+        when (source.ar.fire) { preferWrite := true.B }
+          .elsewhen (source.aw.fire) { preferWrite := false.B }
+        (idle && (!source.aw.valid || !preferWrite),
+         idle && (!source.ar.valid || preferWrite))
+      } else {
+        (!reads.andR, !writes.andR)
+      }
+      val acceptRead = run && !inReset && readCredit
+      val acceptWrite = run && !inReset && writeCredit
       val ar = Module(new Queue(chiselTypeOf(source.ar.bits), 2))
       val aw = Module(new Queue(chiselTypeOf(source.aw.bits), 2))
       ar.io.enq.bits := source.ar.bits
@@ -73,7 +69,7 @@ class V80FPGATestHarness(implicit val p: Parameters) extends Module with HasHarn
       port.ar.bits.addr := translate(ar.io.deq.bits.addr)
       port.aw.bits.addr := translate(aw.io.deq.bits.addr)
       // PG313 requires modifiable INCR bursts for beats smaller than 16 B
-      // at an HBM NMU. Both ports address RAM, including the uncached banks.
+      // at an HBM NMU. The interface addresses ordinary RAM.
       // Preserve the single-beat attributes and all cache allocation hints.
       port.ar.bits.cache := ar.io.deq.bits.cache | (ar.io.deq.bits.len.orR.asUInt << 1)
       port.aw.bits.cache := aw.io.deq.bits.cache | (aw.io.deq.bits.len.orR.asUInt << 1)
@@ -82,26 +78,22 @@ class V80FPGATestHarness(implicit val p: Parameters) extends Module with HasHarn
       reads := reads + ar.io.enq.fire - (port.r.fire && port.r.bits.last)
       writes := writes + aw.io.enq.fire - port.b.fire
       bursts := bursts + aw.io.enq.fire - (port.w.fire && port.w.bits.last)
-      idlePorts += (!reads.orR && !writes.orR)
+      memoryIdle = Some(!reads.orR && !writes.orR)
     }
   }
 
   ElaborationArtefacts.add("v80.tcl",
-    s"set system_hbm ${if (layout.systemHBM) 1 else 0}\n" +
-    s"set data_hbm ${if (layout.dataHBM) 1 else 0}\n" +
-    s"set data_hbm_pcs {${if (layout.dataHBM) layout.hbmPCs.mkString(" ") else ""}}\n" +
+    s"set use_hbm ${if (layout.useHBM) 1 else 0}\n" +
     s"set clock_mhz $referenceClockFreqMHz\n")
   instantiateChipTops()
-  require(idlePorts.size == 2, "V80 needs one system AXI port and one compute AXI port")
+  require(memoryIdle.isDefined, "V80 requires an AXI4 memory port")
   when (run) { inReset := false.B }
-    .elsewhen (idlePorts.reduce(_ && _)) { inReset := true.B }
+    .elsewhen (memoryIdle.get) { inReset := true.B }
 }
 
 class WithV80Ports extends HarnessBinder({
   case (th: V80FPGATestHarness, port: AXI4MemPort, _) =>
-    th.memoryPort(port.io.bits, "mem", system = true)
-  case (th: V80FPGATestHarness, port: AXI4MMIOPort, _) =>
-    th.memoryPort(port.io.bits, "data", system = false)
+    th.memoryPort(port.io.bits)
   case (th: V80FPGATestHarness, port: UARTPort, _) =>
     port.io.rxd := th.uartRx
     th.uartTx := port.io.txd

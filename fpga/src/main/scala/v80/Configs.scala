@@ -3,43 +3,28 @@ package chipyard.fpga.v80
 import org.chipsalliance.cde.config.{Config, Field}
 import freechips.rocketchip.devices.debug.DebugModuleKey
 import freechips.rocketchip.resources.{DTSModel, DTSTimebase}
-import freechips.rocketchip.subsystem.{ExtBus, ExtMem, MasterPortParams}
+import freechips.rocketchip.subsystem.{ExtBus, ExtMem}
 import testchipip.serdes.SerialTLKey
 
-// The first two compute banks keep their original physical addresses.
-// Place HBM PC 0 last so it can instead serve as cacheable system RAM.
-case class V80Memory(systemHBM: Boolean, dataHBM: Boolean) {
-  require(!systemHBM || dataHBM)
-  val ddrBase = BigInt("60000000000", 16)
-  val hbmBase = BigInt("4000000000", 16)
-  val bankSize = BigInt(1) << 30
-  val systemBase = if (systemHBM) hbmBase else ddrBase
-  val computeBase = BigInt(1) << 32
-  val dataBanks = if (!dataHBM) 2 else if (systemHBM) 31 else 32
-  val hbmPCs = (0 until dataBanks).map {
-    case 0 => 1
-    case 1 => 17
-    case 17 => 31
-    case 31 => 0
-    case bank => bank
-  }
-  val profile = if (systemHBM) 3 else if (dataHBM) 2 else 1
+case class V80Memory(useHBM: Boolean) {
+  val rocketBase = BigInt("80000000", 16)
+  val size = BigInt(32) << 30
+  val nocBase = if (useHBM) BigInt("4000000000", 16) else BigInt("60000000000", 16)
+  val profile = if (useHBM) 3 else 1
 }
 case object V80MemoryKey extends Field[V80Memory]
 
-class WithV80Memory(systemHBM: Boolean, dataHBM: Boolean) extends Config((site, here, up) => {
-  case V80MemoryKey => V80Memory(systemHBM, dataHBM)
+class WithV80Memory(useHBM: Boolean) extends Config((site, here, up) => {
+  case V80MemoryKey => V80Memory(useHBM)
   case DTSModel => "chipyard,v80"
   case DTSTimebase => BigInt(1000000)
   case SerialTLKey => Nil
   case ExtMem => up(ExtMem, site).map { port =>
-    port.copy(master = port.master.copy(base = 0x80000000L,
-      size = site(V80MemoryKey).bankSize, idBits = 4))
+    val memory = site(V80MemoryKey)
+    port.copy(master = port.master.copy(base = memory.rocketBase,
+      size = memory.size, idBits = 4), nMemoryChannels = 1, incohBase = None)
   }
-  case ExtBus =>
-    val layout = site(V80MemoryKey)
-    Some(MasterPortParams(base = layout.computeBase, size = layout.dataBanks * layout.bankSize,
-      beatBytes = 8, idBits = 4, executable = false))
+  case ExtBus => None
 })
 
 class WithV80Tweaks extends Config(
@@ -57,6 +42,5 @@ class WithV80Tweaks extends Config(
   new freechips.rocketchip.subsystem.WithoutTLMonitors
 )
 
-class RocketV80Config extends Config(new WithV80Memory(false, true) ++ new WithV80ReferenceVector ++ new WithV80Tweaks ++ new chipyard.RocketConfig)
-class RocketV80DDRConfig extends Config(new WithV80Memory(false, false) ++ new WithV80ReferenceVector ++ new WithV80Tweaks ++ new chipyard.RocketConfig)
-class RocketV80HBMConfig extends Config(new WithV80Memory(true, true) ++ new WithV80ReferenceVector ++ new WithV80Tweaks ++ new chipyard.RocketConfig)
+class RocketV80DDRConfig extends Config(new WithV80Memory(false) ++ new WithV80Tweaks ++ new chipyard.RocketConfig)
+class RocketV80HBMConfig extends Config(new WithV80Memory(true) ++ new WithV80Tweaks ++ new chipyard.RocketConfig)
