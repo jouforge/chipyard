@@ -24,13 +24,15 @@ The Chipyard harness exports **two AXI4 master ports**. Each carries
 64-bit data and 48-bit physical NoC addresses at 50 MHz. The address
 selects the port for a transaction from Rocket or a TileLink master.
 
-* ``M_MEM`` serves cacheable system RAM. In DDR4/HBM it enters the NoC
-  at ``HBM00_AXI`` and reaches the DIMM through ``M03_INI``. In HBM/HBM
-  the same initiator reaches HBM pseudo-channel 0.
-* ``M_DATA`` serves the uncached compute windows. In both HBM profiles it
-  enters the NoC at ``HBM01_AXI``. All compute banks share this one AXI4
-  port. In DDR4/DDR4 a 2-to-1 SmartConnect joins both Chipyard ports
-  before the NoC routes them to the DIMM.
+* ``M_MEM`` is the ``ExtMem`` AXI4 memory port on the Chipyard Memory Bus
+  (``MBUS``). In the DDR4/HBM design in this branch, the ordinary PL NoC
+  initiator ``S08_AXI`` reaches the DIMM through ``M03_INI``. HBM/HBM
+  uses ``HBM00_AXI`` for its cacheable system RAM on HBM pseudo-channel 0.
+* ``M_DATA`` is the ``ExtBus`` external MMIO port attached to the System
+  Bus (``SBUS``). It serves the uncached compute windows over full AXI4.
+  DDR4/HBM uses ``HBM00_AXI`` for the 32 compute banks. HBM/HBM uses
+  ``HBM01_AXI`` for 31 banks. In DDR4/DDR4 a 2-to-1 SmartConnect joins
+  both Chipyard ports before ``S08_AXI``.
 
 The stock compute engine is the reference vector TileLink master on
 ``SBUS``, with control registers at ``0x40010000``. One possible Gemmini
@@ -133,11 +135,28 @@ and block-design NoC solutions in the Vivado project directory structure.
 For repeated builds, ``V80_IP_CACHE`` can point to a shared Vivado IP
 synthesis cache.
 
+The S08_AXI DDR4/HBM variant needs its own static boot image. For the
+first build, activate the matching Vivado and Vitis environments and
+create the golden design and AMC firmware. Retain this generated project
+as the reference for subsequent applications.
+
 .. code-block:: shell
 
     source env.sh
-    export AMR_INITIAL_DCP=/path/to/matching/project/v80_base.runs/impl_1/v80_base_wrapper_routed.dcp
-    make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80Config bitstream
+    git submodule update --init fpga/amr_vivado_designs fpga/amr
+    make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80Config \
+        generated_src_name=generated-v80-s08-golden AMR_INITIAL_DCP= v80-amr-boot
+
+Build the application in its own output directory. With the golden
+routed checkpoint, Chipyard imports the new NoC solution, runs
+``pr_verify`` and compares the application PDI parent with the reference.
+
+.. code-block:: shell
+
+    golden="$PWD/fpga/generated-v80-s08-golden/chipyard.fpga.v80.V80FPGATestHarness.RocketV80Config"
+    make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80Config \
+        generated_src_name=generated-v80-s08-app \
+        AMR_INITIAL_DCP="$golden/v80_project/v80_base.runs/impl_1/v80_base_wrapper_routed.dcp" bitstream
 
 The normal Chipyard ``verilog`` target elaborates Rocket and writes the
 generated DTS and memory configuration. ``bitstream`` adds the AXI clock
@@ -227,7 +246,8 @@ OSPI partition became active and both functions rebound to their drivers.
 Implementation results
 ----------------------
 
-Vivado 2026.1.1 fully routed the extended HBM designs at a 50 MHz SoC
+The following table records the earlier HBM-BLI platform.
+Vivado 2026.1.1 fully routed its extended HBM designs at a 50 MHz SoC
 clock. All three had zero routing errors. The two DIMM-compatible designs
 passed ``pr_verify`` against the reference AMR checkpoint, preserving
 84 static NoC routes and 77 active destination IDs.

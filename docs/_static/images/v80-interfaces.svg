@@ -59,12 +59,12 @@
   <path class="flow" d="M851 233 H887"/>
   <g text-anchor="middle">
     <text x="552" y="97" class="port">M_MEM</text>
-    <text x="552" y="131" class="detail">64-bit AXI4 · system RAM</text>
+    <text x="552" y="131" class="detail">MBUS · 64-bit AXI4</text>
     <text x="552" y="222" class="port">M_DATA</text>
-    <text x="552" y="256" class="detail">64-bit AXI4 · compute windows</text>
-    <text x="762" y="100" class="port">HBM00_AXI</text>
+    <text x="552" y="256" class="detail">SBUS MMIO · 64-bit AXI4</text>
+    <text x="762" y="100" class="port">S08_AXI</text>
     <text x="762" y="123" class="detail">NoC → M03_INI</text>
-    <text x="762" y="225" class="port">HBM01_AXI</text>
+    <text x="762" y="225" class="port">HBM00_AXI</text>
     <text x="762" y="248" class="detail">NoC → HBM</text>
     <text x="990" y="100" class="label">DDR4 DIMM</text>
     <text x="990" y="123" class="detail">1 GiB of system RAM</text>

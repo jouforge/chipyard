@@ -143,17 +143,21 @@ foreach space [get_bd_addr_spaces cips/FPD_CCI_NOC_*] {
     }
 }
 
-# The BLI initiators can reach both HBM and the DIMM's second DDRMC port.
-# Keep the AMR boot-time traffic and its destination IDs intact. When both
-# Rocket masters use the DIMM, SmartConnect arbitrates one physical port.
+# The reference design uses S00_AXI through S07_AXI for the CIPS. Add a
+# regular PL initiator for DDR and use BLI initiators for HBM accesses.
+set sys_pin [expr {$system_hbm ? "HBM00_AXI" : "S08_AXI"}]
+set pins [list $sys_pin]
+set masters {soc/M_MEM}
+set targets [list [expr {$system_hbm ? "HBM0_PORT0" : "M03_INI"}]]
 if {$data_hbm} {
-    set pins {HBM00_AXI HBM01_AXI}
-    set masters {soc/M_MEM soc/M_DATA}
+    set data_pin [expr {$system_hbm ? "HBM01_AXI" : "HBM00_AXI"}]
+    lappend pins $data_pin
+    lappend masters soc/M_DATA
     set data_targets {}
     foreach pc $data_hbm_pcs {
         lappend data_targets [format "HBM%d_PORT%d" [expr {$pc / 2}] [expr {2 * ($pc % 2)}]]
     }
-    set targets [list [expr {$system_hbm ? "HBM0_PORT0" : "M03_INI"}] $data_targets]
+    lappend targets $data_targets
 } else {
     ip smartconnect memory_mux
     set_property -dict {CONFIG.NUM_SI 2 CONFIG.NUM_MI 1} [get_bd_cells memory_mux]
@@ -161,16 +165,15 @@ if {$data_hbm} {
     wire cpu_reset/peripheral_aresetn memory_mux/aresetn
     bus soc/M_MEM memory_mux/S00_AXI
     bus soc/M_DATA memory_mux/S01_AXI
-    set pins {HBM00_AXI}
     set masters {memory_mux/M00_AXI}
-    set targets {M03_INI}
 }
-set_property -dict [list CONFIG.NUM_HBM_BLI [llength $pins] CONFIG.NUM_CLKS 10] $noc
+set_property -dict [list CONFIG.NUM_SI [expr {$system_hbm ? 8 : 9}] \
+    CONFIG.NUM_HBM_BLI [expr {$system_hbm + $data_hbm}] CONFIG.NUM_CLKS 10] $noc
+if {!$system_hbm} {
+    set_property CONFIG.CATEGORY pl [get_bd_intf_pins $noc/$sys_pin]
+}
 if {$data_hbm && !$system_hbm} {
-    # Reuse the two-bank DDR/HBM placement. With all 32 PCs reachable,
-    # unconstrained NMUs can conflict with the static AMR destination IDs.
-    set_property CONFIG.PHYSICAL_LOC NOC_NMU_HBM2E_X11Y0 [get_bd_intf_pins $noc/HBM00_AXI]
-    set_property CONFIG.PHYSICAL_LOC NOC_NMU_HBM2E_X7Y0 [get_bd_intf_pins $noc/HBM01_AXI]
+    set_property CONFIG.PHYSICAL_LOC NOC_NMU_HBM2E_X7Y0 [get_bd_intf_pins $noc/$data_pin]
 }
 set_property CONFIG.ASSOCIATED_BUSIF [join $pins :] [get_bd_pins $noc/aclk9]
 wire cpu_clock/clk_out1 $noc/aclk9
@@ -189,7 +192,7 @@ foreach {src hbm} [list soc/M_MEM $system_hbm soc/M_DATA $data_hbm] {
         map_range $src $noc/HBM00_AXI/HBM0_PC0 0x4000000000 1G
     } else {
         foreach pc $data_hbm_pcs {
-            set seg [format "%s/HBM01_AXI/HBM%d_PC%d" $noc [expr {$pc / 2}] [expr {$pc % 2}]]
+            set seg [format "%s/%s/HBM%d_PC%d" $noc $data_pin [expr {$pc / 2}] [expr {$pc % 2}]]
             map_range $src $seg [format "0x%X" [expr {0x4000000000 + ($pc << 30)}]] 1G
         }
     }
