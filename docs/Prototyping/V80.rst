@@ -105,29 +105,38 @@ Building the hardware
 In ``fpga/Makefile``, ``SUB_PROJECT=v80`` selects the Chipyard harness
 in ``fpga/src/main/scala/v80/`` and the application integration in
 ``fpga/src/main/resources/v80/build.tcl``. That Tcl script sources the
-board design from ``$AMR_V80_BASE/scripts/config_bd.tcl`` and adds the SoC
+board design from ``scripts/config_bd.tcl`` in the AMR V80 platform and adds the SoC
 to it. VCU118 uses the board support in the separate, pinned
 ``fpga/fpga-shells`` submodule. For V80, AMD AMR supplies the board
 infrastructure, pin constraints, PCIe hard block and NoC.
 
 Initialize the Chipyard FPGA tools as described in :ref:`Prototyping/General:Generating a Bitstream`.
 Use Vivado 2026.1.1 with the Versal Premium device files and V80 board
-part 2.0. The board design consumes AMD's
-`AMR Vivado sources <https://github.com/Xilinx/amr_vivado_designs/tree/4b7d244758c683ec4c45f357e65511c25cff8f38>`__;
-the associated management software is
-`AMD AMR <https://github.com/Xilinx/amr/tree/c21a01b618be35511b2d88a8946bd8859639c713>`__.
-Point ``AMR_V80_BASE`` at the directory containing ``scripts/config_bd.tcl``,
-``xdc/`` and ``ip/``. For a PL image that will run on an existing AMR boot
-partition, use the routed checkpoint **from that boot build**, together with
-its original implemented and block-design NoC solutions.
+part 2.0. Chipyard pins AMD's Vivado design in ``fpga/amr_vivado_designs``
+and its management firmware in ``fpga/amr``. The full Chipyard setup
+initializes both, as does the ``--v80`` option of
+``scripts/init-submodules-no-riscv-tools.sh``. For a PL-only build after
+minimal setup, initialize just the hardware submodule from the Chipyard
+repository root:
+
+.. code-block:: shell
+
+    git submodule update --init fpga/amr_vivado_designs
+
+The default platform directory is
+``fpga/amr_vivado_designs/alveo_v80/platforms/v80_base``. To select an
+external checkout, set ``AMR_V80_BASE`` to its directory containing
+``scripts/config_bd.tcl``, ``xdc/`` and ``ip/``. For a PL image that will
+run on an existing AMR boot partition, point ``AMR_INITIAL_DCP`` at the
+routed checkpoint **from that boot build**. Keep its original implemented
+and block-design NoC solutions in the Vivado project directory structure.
 For repeated builds, ``V80_IP_CACHE`` can point to a shared Vivado IP
 synthesis cache.
 
 .. code-block:: shell
 
     source env.sh
-    export AMR_V80_BASE=/path/to/amr_vivado_designs/alveo_v80/platforms/v80_base
-    export AMR_INITIAL_DCP="$AMR_V80_BASE/project/v80_base.runs/impl_1/v80_base_wrapper_routed.dcp"
+    export AMR_INITIAL_DCP=/path/to/matching/project/v80_base.runs/impl_1/v80_base_wrapper_routed.dcp
     make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80Config bitstream
 
 The normal Chipyard ``verilog`` target elaborates Rocket and writes the
@@ -148,11 +157,13 @@ are under ``no-dimm/obj/``.
     make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80HBMConfig V80_DIMM=0 bitstream
 
 Package the resulting static hardware with AMR management firmware.
-Activate the matching Vitis environment and set ``AMR_ROOT`` to the AMD
-management reference source checkout:
+Activate the matching Vitis environment. The firmware builder defaults to
+the pinned ``fpga/amr`` checkout. Set ``AMR_ROOT`` to use an external
+management reference checkout.
 
 .. code-block:: shell
 
+    git submodule update --init fpga/amr
     make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80HBMConfig V80_DIMM=0 v80-amr-boot
 
 The AMD builder produces the AMC ELF and packaged boot images in the

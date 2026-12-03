@@ -195,6 +195,8 @@ $(synth_list_f): $(sim_common_files) $(all_vsrcs)
 ifeq ($(FPGA_BRAND),xilinx)
 ifeq ($(BOARD),v80)
 v80_src := $(sim_dir)/src/main/resources/v80
+AMR_V80_BASE ?= $(sim_dir)/amr_vivado_designs/alveo_v80/platforms/v80_base
+AMR_ROOT ?= $(sim_dir)/amr
 VIVADO ?= vivado
 V80_JOBS ?= 8
 V80_DIMM ?= 1
@@ -237,7 +239,8 @@ endif
 .PHONY: v80-build-inputs
 $(v80_run_dir)/amr-inputs: v80-build-inputs
 	@mkdir -p "$(@D)"
-	@test -r "$(v80_platform)/scripts/config_bd.tcl"
+	@test -r "$(v80_platform)/scripts/config_bd.tcl" || { \
+		echo "Missing V80 board design at $(v80_platform). Initialize fpga/amr_vivado_designs or set AMR_V80_BASE." >&2; exit 1; }
 	@{ printf '%s\n' "$(v80_platform)" "$(v80_reference)" "$(VIVADO)"; git -C "$(v80_platform)" rev-parse HEAD 2>/dev/null || true; } > "$@.tmp"
 	@cmp -s "$@.tmp" "$@" && rm "$@.tmp" || mv "$@.tmp" "$@"
 
@@ -248,7 +251,8 @@ $(BIT_FILE): $(synth_list_f) $(v80_run_dir)/amr-inputs $(v80_amr_inputs) $(v80_r
 	test -s "$@"
 .PHONY: v80-amr-boot
 v80-amr-boot: $(BIT_FILE)
-	test -x "$(AMR_ROOT)/fw/AMC/scripts/build.sh"
+	@test -x "$(AMR_ROOT)/fw/AMC/scripts/build.sh" || { \
+		echo "Missing AMC firmware builder at $(AMR_ROOT). Initialize fpga/amr or set AMR_ROOT." >&2; exit 1; }
 	mkdir -p "$(v80_run_dir)/firmware"
 	cd "$(v80_run_dir)/firmware" && "$(abspath $(AMR_ROOT))/fw/AMC/scripts/build.sh" \
 		-profile v80 -xsa "$(v80_run_dir)/obj/v80_base.xsa"
