@@ -16,6 +16,20 @@ sim_name := none
 #########################################################################################
 SUB_PROJECT ?= vcu118
 
+ifeq ($(SUB_PROJECT),v80)
+	SBT_PROJECT       ?= chipyard_fpga
+	MODEL             ?= V80FPGATestHarness
+	VLOG_MODEL        ?= $(MODEL)
+	MODEL_PACKAGE     ?= chipyard.fpga.v80
+	CONFIG            ?= RocketV80Config
+	CONFIG_PACKAGE    ?= chipyard.fpga.v80
+	GENERATOR_PACKAGE ?= chipyard
+	TB                ?= none
+	TOP               ?= ChipTop
+	BOARD             ?= v80
+	FPGA_BRAND        ?= xilinx
+endif
+
 ifeq ($(SUB_PROJECT),vc707)
 	SBT_PROJECT       ?= chipyard_fpga
 	MODEL             ?= VC707FPGATestHarness
@@ -179,6 +193,71 @@ $(synth_list_f): $(sim_common_files) $(all_vsrcs)
 	cat $(sim_common_files) >> $@
 
 ifeq ($(FPGA_BRAND),xilinx)
+ifeq ($(BOARD),v80)
+v80_src := $(sim_dir)/src/main/resources/v80
+AMR_V80_BASE ?= $(sim_dir)/amr_vivado_designs/alveo_v80/platforms/v80_base
+AMR_ROOT ?= $(sim_dir)/amr
+VIVADO ?= vivado
+V80_JOBS ?= 8
+V80_DIMM ?= 1
+ifneq ($(V80_DIMM),1)
+ifneq ($(V80_DIMM),0)
+$(error V80_DIMM must be 0 or 1)
+endif
+endif
+v80_run_dir := $(build_dir)$(if $(filter 0,$(V80_DIMM)),/no-dimm)
+v80_platform := $(abspath $(AMR_V80_BASE))
+v80_reference := $(abspath $(if $(filter 0,$(V80_DIMM)),$(AMR_NO_DIMM_DCP),$(AMR_INITIAL_DCP)))
+# The three stock names carry an independent expected ID for the RTL smoke test.
+v80_profile_RocketV80DDRConfig := 1
+v80_profile_RocketV80Config := 2
+v80_profile_RocketV80HBMConfig := 3
+V80_EXPECT_PROFILE ?= $(v80_profile_$(CONFIG))
+.PHONY: v80-smoke v80-jtag-smoke
+v80-jtag-smoke: v80_test_args := MODULE=test_debug COCOTB_RESULTS_FILE="$(build_dir)/v80_sim/debug.xml"
+v80-smoke v80-jtag-smoke: $(sim_common_files)
+	$(MAKE) -C $(v80_src)/software bare bank-probe
+	V80_EXPECT_PROFILE=$(V80_EXPECT_PROFILE) $(MAKE) -C $(v80_src)/sim FILELIST="$(sim_common_files)" $(v80_test_args) check
+
+v80_boot_model := $(build_dir)/v80_boot/Vv80_soc
+v80_mm := $(base_dir)/generators/testchipip/src/main/resources/testchipip/csrc
+$(v80_boot_model): $(sim_common_files) $(v80_src)/sim/boot.cc $(v80_src)/v80_soc.v $(v80_mm)/mm.cc $(v80_mm)/mm.h
+	verilator --cc --exe --build -j $(V80_JOBS) -Wno-fatal -DPRINTF_COND=0 --top-module v80_soc \
+		--Mdir "$(@D)" -CFLAGS "-I$(v80_mm) -I$(RISCV)/include" \
+		-F "$(sim_common_files)" "$(v80_src)/v80_soc.v" "$(v80_src)/sim/boot.cc" "$(v80_mm)/mm.cc"
+.PHONY: v80-linux-smoke
+v80-linux-smoke: $(v80_boot_model)
+	test -r "$(V80_LINUX_PAYLOAD)"
+	$(v80_boot_model) linux "$(V80_LINUX_PAYLOAD)"
+
+BIT_FILE := $(v80_run_dir)/obj/$(MODEL)_pld.pdi
+v80_amr_inputs := $(wildcard $(addprefix $(v80_platform)/,scripts/config_bd.tcl xdc/impl.xdc xdc/impl.pins.xdc ip/*/component.xml))
+ifneq ($(v80_reference),)
+v80_ref_run := $(dir $(v80_reference))
+v80_amr_inputs += $(v80_ref_run)v80_base_wrapper.ncr $(v80_ref_run)../../v80_base.gen/sources_1/bd/v80_base/nsln/v80_base.ncr
+endif
+.PHONY: v80-build-inputs
+$(v80_run_dir)/amr-inputs: v80-build-inputs
+	@mkdir -p "$(@D)"
+	@test -r "$(v80_platform)/scripts/config_bd.tcl" || { \
+		echo "Missing V80 board design at $(v80_platform). Initialize fpga/amr_vivado_designs or set AMR_V80_BASE." >&2; exit 1; }
+	@{ printf '%s\n' "$(v80_platform)" "$(v80_reference)" "$(VIVADO)"; git -C "$(v80_platform)" rev-parse HEAD 2>/dev/null || true; } > "$@.tmp"
+	@cmp -s "$@.tmp" "$@" && rm "$@.tmp" || mv "$@.tmp" "$@"
+
+$(BIT_FILE): $(synth_list_f) $(v80_run_dir)/amr-inputs $(v80_amr_inputs) $(v80_reference) $(addprefix $(v80_src)/,build.tcl implement.tcl v80_soc.v lock_noc.py noc_effort.tcl jtag.xdc)
+	cd $(v80_run_dir) && $(VIVADO) -mode batch -source $(v80_src)/build.tcl \
+		-tclargs "$(v80_platform)" "$(synth_list_f)" "$(build_dir)/$(long_name).v80.tcl" \
+		"$(v80_src)" "$@" "$(V80_JOBS)" "$(V80_DIMM)" "$(v80_reference)"
+	test -s "$@"
+.PHONY: v80-amr-boot
+v80-amr-boot: $(BIT_FILE)
+	@test -x "$(AMR_ROOT)/fw/AMC/scripts/build.sh" || { \
+		echo "Missing AMC firmware builder at $(AMR_ROOT). Initialize fpga/amr or set AMR_ROOT." >&2; exit 1; }
+	mkdir -p "$(v80_run_dir)/firmware"
+	cd "$(v80_run_dir)/firmware" && "$(abspath $(AMR_ROOT))/fw/AMC/scripts/build.sh" \
+		-profile v80 -xsa "$(v80_run_dir)/obj/v80_base.xsa"
+	test -s "$(v80_run_dir)/firmware/build_amc/amr_ospi_fpt.bin"
+else
 BIT_FILE := $(build_dir)/obj/$(MODEL).bit
 $(BIT_FILE): $(synth_list_f)
 	cd $(build_dir); vivado \
@@ -189,6 +268,7 @@ $(BIT_FILE): $(synth_list_f)
 			-F "$(synth_list_f)" \
 			-board "$(BOARD)" \
 			-ip-vivado-tcls "$(shell find '$(build_dir)' -name '*.vivado.tcl')"
+endif
 endif
 ifeq ($(FPGA_BRAND),altera)
 BIT_FILE := $(build_dir)/output_files/$(MODEL).qsf

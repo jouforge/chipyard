@@ -49,6 +49,7 @@ function usage
     echo "  --ibex        Initialize the optional Ibex core submodule"
     echo "  --vexiiriscv  Initialize the optional VexiiRiscv core submodule"
     echo "  --tacit       Initialize the optional Tacit trace encoder submodule"
+    echo "  --v80         Initialize the AMD V80 board design and management firmware sources"
     echo ""
 }
 
@@ -66,6 +67,7 @@ ENABLE_SODOR=0
 ENABLE_IBEX=0
 ENABLE_VEXIIRISCV=0
 ENABLE_TACIT=0
+ENABLE_V80=0
 
 while test $# -gt 0
 do
@@ -91,6 +93,7 @@ do
             ENABLE_GEMMINI=1
             ENABLE_NVDLA=1
             ENABLE_TACIT=1
+            ENABLE_V80=1
 	    ;;
 	--ara)
 	    ENABLE_ARA=1
@@ -134,6 +137,9 @@ do
     	--tacit)
     	    ENABLE_TACIT=1
     	    ;;
+        --v80)
+            ENABLE_V80=1
+            ;;
         *)
             echo "ERROR: bad argument $1"
             usage
@@ -179,6 +185,8 @@ cd "$RDIR"
         for name in \
             toolchains/*-tools/* \
 	    toolchains/libgloss \
+            fpga/amr_vivado_designs \
+            fpga/amr \
 	    generators/cva6 \
             generators/ibex \
             generators/riscv-sodor \
@@ -222,6 +230,11 @@ cd "$RDIR"
 )
 
 (
+    if [[ "$ENABLE_V80" -eq 1 ]] ; then
+        submodule_name="fpga/amr_vivado_designs fpga/amr"
+        git submodule update --init fpga/amr_vivado_designs fpga/amr || exit 1
+    fi
+
     if [[ "$ENABLE_CVA6" -eq 1 ]] ; then
         submodule_name="generators/cva6"
         git submodule update --init generators/cva6 || exit 1

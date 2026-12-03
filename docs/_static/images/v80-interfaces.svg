@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 500" width="1120" height="500" role="img" aria-labelledby="title description">
+  <title id="title">Chipyard and AMD AMR interfaces on V80</title>
+  <desc id="description">In the default configuration the Chipyard TileLink fabric exports two 64-bit AXI4 masters. M_MEM reaches the DDR4 DIMM and M_DATA reaches 32 HBM pseudo-channels. Rocket and the reference vector engine are implemented. A dashed Gemmini box shows a possible RoCC and DMA attachment. Host QDMA and BAR2 have separate AMR paths.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 Z" fill="#35485a"/>
+    </marker>
+    <style>
+      text { font-family: "DejaVu Sans", Arial, sans-serif; fill: #182c40; }
+      .heading { font-size: 18px; font-weight: bold; }
+      .label { font-size: 16px; font-weight: bold; }
+      .detail { font-size: 13px; }
+      .port { font-family: "DejaVu Sans Mono", monospace; font-size: 16px; font-weight: bold; }
+      .chip { fill: #edf4fc; stroke: #5780aa; }
+      .board { fill: #e9f5f0; stroke: #4c8975; }
+      .host { fill: #f4f0fa; stroke: #87749d; }
+      .box { stroke-width: 1.4; }
+      .future { fill: white; stroke: #65758b; stroke-dasharray: 6 4; stroke-width: 1.5; }
+      .flow { fill: none; stroke: #35485a; stroke-width: 1.8; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="1120" height="500" fill="white"/>
+  <rect x="10" y="14" width="635" height="294" rx="10" fill="#f8fafd" stroke="#b0c3d8"/>
+  <rect x="655" y="14" width="455" height="294" rx="10" fill="#f6fbf9" stroke="#aecbbf"/>
+  <text x="29" y="45" class="heading">Chipyard SoC · 50 MHz</text>
+  <text x="674" y="45" class="heading">AMD AMR · default DDR4 / HBM</text>
+
+  <g class="chip box">
+    <rect x="29" y="62" width="203" height="59" rx="6"/>
+    <rect x="29" y="140" width="203" height="59" rx="6"/>
+    <rect x="290" y="77" width="157" height="202" rx="6"/>
+  </g>
+  <rect x="29" y="218" width="203" height="68" rx="6" class="future"/>
+  <g text-anchor="middle">
+    <text x="130" y="88" class="label">Rocket tile</text>
+    <text x="130" y="108" class="detail">instruction and data accesses</text>
+    <text x="130" y="165" class="label">Reference vector</text>
+    <text x="130" y="186" class="detail">TileLink master on SBUS</text>
+    <text x="130" y="244" class="label">Gemmini (proposed)</text>
+    <text x="130" y="264" class="detail">Rocket RoCC control · TL DMA</text>
+    <text x="368" y="159" class="label">TileLink fabric</text>
+    <text x="368" y="183" class="detail">address decode</text>
+    <text x="368" y="204" class="detail">and TL-to-AXI4</text>
+  </g>
+  <path class="flow" d="M232 94 H289"/>
+  <path class="flow" d="M232 170 H289"/>
+  <path class="flow" stroke-dasharray="6 4" d="M29 94 H18 V251 H28"/>
+  <path class="flow" stroke-dasharray="6 4" d="M232 251 H289"/>
+
+  <g class="board box">
+    <rect x="674" y="72" width="177" height="72" rx="6"/>
+    <rect x="674" y="197" width="177" height="72" rx="6"/>
+    <rect x="888" y="72" width="203" height="72" rx="6"/>
+    <rect x="888" y="197" width="203" height="72" rx="6"/>
+  </g>
+  <path class="flow" d="M447 108 H673"/>
+  <path class="flow" d="M447 233 H673"/>
+  <path class="flow" d="M851 108 H887"/>
+  <path class="flow" d="M851 233 H887"/>
+  <g text-anchor="middle">
+    <text x="552" y="97" class="port">M_MEM</text>
+    <text x="552" y="131" class="detail">MBUS · 64-bit AXI4</text>
+    <text x="552" y="222" class="port">M_DATA</text>
+    <text x="552" y="256" class="detail">SBUS MMIO · 64-bit AXI4</text>
+    <text x="762" y="100" class="port">S08_AXI</text>
+    <text x="762" y="123" class="detail">NoC → M03_INI</text>
+    <text x="762" y="225" class="port">HBM00_AXI</text>
+    <text x="762" y="248" class="detail">NoC → HBM</text>
+    <text x="990" y="100" class="label">DDR4 DIMM</text>
+    <text x="990" y="123" class="detail">1 GiB of system RAM</text>
+    <text x="990" y="225" class="label">HBM · 32 GiB</text>
+    <text x="990" y="248" class="detail">32 pseudo-channels × 1 GiB</text>
+  </g>
+  <rect x="10" y="322" width="1100" height="167" rx="10" fill="#faf8fc" stroke="#cabfd7"/>
+  <text x="29" y="352" class="heading">PCIe host access through AMR</text>
+  <g class="host box">
+    <rect x="29" y="369" width="203" height="101" rx="6"/>
+    <rect x="290" y="363" width="327" height="49" rx="6"/>
+    <rect x="290" y="427" width="327" height="49" rx="6"/>
+    <rect x="674" y="363" width="417" height="49" rx="6"/>
+    <rect x="674" y="427" width="417" height="49" rx="6"/>
+  </g>
+  <path class="flow" d="M232 389 H289"/>
+  <path class="flow" d="M232 452 H289"/>
+  <path class="flow" d="M617 389 H673"/>
+  <path class="flow" d="M617 452 H673"/>
+  <g text-anchor="middle">
+    <text x="130" y="414" class="label">PCIe host</text>
+    <text x="130" y="438" class="detail">user function PF1</text>
+    <text x="453" y="384" class="label">QDMA MM queue</text>
+    <text x="453" y="403" class="detail">CPM_PCIE_NOC_0</text>
+    <text x="453" y="448" class="label">BAR2 MMIO</text>
+    <text x="453" y="467" class="detail">CPM_PCIE_NOC_1 · PF1 SmartConnect</text>
+    <text x="882" y="395" class="label">NoC → DDR4 and HBM</text>
+    <text x="882" y="448" class="label">GPIO → Rocket run / JTAG</text>
+    <text x="882" y="467" class="detail">UART Lite ↔ Rocket UART</text>
+  </g>
+</svg>

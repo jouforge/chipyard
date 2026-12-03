@@ -1,0 +1,11 @@
+.section .text.init,"ax"
+.globl _start
+_start:
+    la sp, stack_top
+    call main
+1:  wfi
+    j 1b
+.section .bss
+.align 4
+    .space 4096
+stack_top:
