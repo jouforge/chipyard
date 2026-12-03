@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -38,6 +39,8 @@ static int generate(llama_context *ctx, const llama_vocab *vocab, Conversation &
     for (auto token : tokens) printf(" %d", token);
     puts("");
     for (int step = 1; step <= output_limit; ++step) {
+        const auto packed_calls = v80_packed_calls;
+        const auto dispatches = v80_packed_dispatches;
         const auto calls = v80_projection_calls;
         const auto tiles = v80_projection_tiles;
         const auto start = Clock::now();
@@ -66,6 +69,9 @@ static int generate(llama_context *ctx, const llama_vocab *vocab, Conversation &
         for (int i = 0; i < len; ++i) printf("%02x", static_cast<unsigned char>(piece[i]));
         printf(" forward_s=%.3f projections=%" PRIu64 " tiles=%" PRIu64 "\n",
                forward_s, v80_projection_calls - calls, v80_projection_tiles - tiles);
+        if (v80_packed_calls != packed_calls)
+            printf("PACKED step=%d projections=%" PRIu64 " dispatches=%" PRIu64 "\n",
+                   step, v80_packed_calls - packed_calls, v80_packed_dispatches - dispatches);
         if (!regression && step == 1) printf("FIRST_TOKEN request_s=%.3f\n", request_s);
         if (profile) v80_profile_report(step);
         const int expected[] = {19, 198, 17};
@@ -99,6 +105,8 @@ int main(int argc, char **argv) {
     for (int h = 0; h < V80_HEADS; ++h) if (tile->c[0][h] != -16 * (h+1)) return 10;
     v80_close_tile(tile);
     printf("V80 signed INT8 tile PASS backend=%s\n", v80_tile_backend());
+    const char *packed = std::getenv("V80_PACKED_WEIGHTS");
+    if (packed && v80_map_weights(packed)) { std::perror("packed weights"); return 12; }
     llama_backend_init();
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;

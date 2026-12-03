@@ -4,6 +4,12 @@ case "$1" in
         (
             set -e
             cd /opt/qwen
+            if [ "$(cat mode)" = external ]; then
+                mkdir -p /mnt/weights
+                mount -t ext2 -o ro /dev/pmem0 /mnt/weights
+                export V80_PACKED_WEIGHTS=/mnt/weights/matrices.bin
+                exec /usr/bin/v80-qwen --resident --profile /mnt/weights/model.gguf </dev/console
+            fi
             if [ "$(cat mode)" = resident ]; then
                 exec /usr/bin/v80-qwen --resident --profile /opt/qwen/model.gguf </dev/console
             fi

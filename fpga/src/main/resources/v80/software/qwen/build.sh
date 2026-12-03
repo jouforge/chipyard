@@ -5,13 +5,13 @@ out=$(mkdir -p "${1:?supply an output directory}" && cd "$1" && pwd)
 tests=${GEMMINI_TESTS:-$(realpath "$here/../../../../../../../generators/gemmini/software/gemmini-rocc-tests")}
 rev=dd4623a74f0c85e6b1dd9ee99a92b9c67cac3708
 mkdir -p "$out/src"
-cp "$here"/{CMakeLists.txt,run.cpp,v80-profile.h,v80-qwen-proj.h,v80-tile.h,v80-tile.c} "$out/src"
+cp "$here"/{CMakeLists.txt,pack-weights.cpp,run.cpp,v80-profile.h,v80-qwen-proj.h,v80-tile.h,v80-tile.c} "$out/src"
 llama="$out/src/llama.cpp"
 if [[ ! -e "$llama/.git" ]]; then
     git clone --no-checkout "${LLAMA_REPO:-https://github.com/ggml-org/llama.cpp}" "$llama"
 fi
 git -C "$llama" checkout --detach "$rev"
-for patch in llama.patch profile.patch; do
+for patch in llama.patch profile.patch packed-mmap.patch; do
     if git -C "$llama" apply --check "$here/$patch"; then
         git -C "$llama" apply "$here/$patch"
     else
@@ -40,3 +40,5 @@ cmake "${common[@]}" -B "$out/rv" -DCMAKE_TOOLCHAIN_FILE="$out/rv64.cmake" \
 for target in rv host; do
     cmake --build "$out/$target" --parallel "${JOBS:-6}" --target v80-qwen
 done
+
+cmake --build "$out/host" --target v80-pack-weights
