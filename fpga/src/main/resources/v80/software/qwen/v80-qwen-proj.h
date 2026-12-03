@@ -2,6 +2,7 @@
 #define V80_QWEN_PROJ_H
 
 #include "v80-tile.h"
+#include "v80-profile.h"
 #include <string.h>
 
 // Included by ggml-cpu.c after its pinned CPU type and quantization headers.
@@ -44,7 +45,9 @@ static bool v80_qwen_projection(const struct ggml_tensor *w,
         for (unsigned t = 0; t < tokens; ++t) {
             memcpy(tile->a[t], activation[t][b].qs, V80_BLOCK);
         }
+        int64_t start = profile_active ? ggml_time_us() : 0;
         v80_mul_tile(tile, tokens);
+        if (profile_active) tile_elapsed_us += ggml_time_us() - start;
         for (unsigned t = 0; t < tokens; ++t) {
             float *out = (float *)((char *)dst->data + t*dst->nb[1]);
             float scale = GGML_CPU_FP16_TO_FP32(activation[t][b].d);

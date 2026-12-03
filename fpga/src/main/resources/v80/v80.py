@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import mmap
 import os
 from pathlib import Path
@@ -116,7 +117,9 @@ class Board(contextlib.ExitStack):
                     raise ValueError(f"address or data mismatch at NoC address {page:#x}")
         print(f"PASS profile={self.profile} first and last 4 KiB of {len(bases)} physical GiB windows")
 
-    def boot(self, path):
+    def boot(self, path, expected_sha256=None):
+        if expected_sha256 is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256):
+            raise ValueError("expected a 64-digit SHA-256 digest")
         size = path.stat().st_size
         if not 0 < size <= self.capacity:
             raise ValueError("flat payload must fit in system RAM")
@@ -130,6 +133,15 @@ class Board(contextlib.ExitStack):
                 offset += len(block)
             if offset != size:
                 raise OSError("payload size changed during upload")
+        if expected_sha256 is not None:
+            start = time.monotonic()
+            digest = hashlib.sha256()
+            for offset in range(0, size, CHUNK):
+                digest.update(self.load(self.system + offset, min(CHUNK, size - offset)))
+            actual = digest.hexdigest()
+            if actual != expected_sha256.lower():
+                raise ValueError(f"QDMA image digest mismatch: {actual}; Rocket held in reset")
+            print(f"QDMA_READBACK_PASS bytes={size} sha256={actual} seconds={time.monotonic()-start:.3f}", flush=True)
         self.serial[3] = 3  # reset both UART Lite FIFOs before the next boot
         self.control[0] = 1
         wait_for(lambda: self.control[2] & 2, 5, "Rocket reset release")
@@ -227,6 +239,7 @@ def main():
     sub.add_parser("memory-test", help="check each memory window while Rocket is stopped")
     boot = sub.add_parser("boot")
     boot.add_argument("payload", type=Path)
+    boot.add_argument("--sha256", help="verify the uploaded image by QDMA readback before releasing reset")
     boot.add_argument("--expect", help="wait for this UART string after releasing reset")
     boot.add_argument("--timeout", type=float, default=120)
     test = sub.add_parser("test")
@@ -249,7 +262,7 @@ def main():
             print(f"profile={board.profile} system={board.system:#x} bank0={board.first:#x} bank1={board.second:#x} "
                   f"compute_GiB={len(board.banks)}")
         elif args.command == "boot":
-            board.boot(args.payload)
+            board.boot(args.payload, args.sha256)
             if args.expect:
                 pattern = args.expect.encode()
                 recent = bytearray()
