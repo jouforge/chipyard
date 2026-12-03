@@ -39,11 +39,15 @@ class Board(contextlib.ExitStack):
             self.control = self.map_words(self.bar, CONTROL)
             status = self.control[2]
             self.profile = (status >> 4) & 3
-            if status >> 8 != 0x435938 or self.profile == 0:
+            self.native = status >> 8 == 0x435939
+            if self.profile == 0 or (self.native and self.profile not in (1, 3)) or status >> 8 not in (0x435938, 0x435939):
                 raise ValueError(f"unexpected Chipyard ID at PF1 BAR2: {status:#010x}")
             self.serial = self.map_words(self.bar, CONSOLE)
             self.system = HBM if self.profile == 3 else DDR
-            if self.profile == 1:
+            self.capacity = 32 * GIB if self.native else GIB
+            if self.native:
+                self.banks = []
+            elif self.profile == 1:
                 self.banks = [DDR + GIB, DDR + 2*GIB]
             elif status & (1 << 6):
                 remap = {0: 1, 1: 17, 17: 31, 31: 0}
@@ -51,7 +55,8 @@ class Board(contextlib.ExitStack):
                 self.banks = [HBM + remap.get(i, i)*GIB for i in range(count)]
             else:
                 self.banks = [HBM + GIB, HBM + 17*GIB]
-            self.first, self.second = self.banks[:2]
+            if not self.native:
+                self.first, self.second = self.banks[:2]
             if dma:
                 queues = list(pci.glob("qdma-pf/qdma*-MM-0"))
                 if len(queues) != 1:
@@ -97,7 +102,8 @@ class Board(contextlib.ExitStack):
         if self.control[2] & 2:
             raise ValueError("hold Rocket in reset with the stop command before testing system RAM")
         rng = random.Random(0x563830)
-        pages = [base + offset for base in [self.system, *self.banks]
+        bases = range(self.system, self.system + self.capacity, GIB) if self.native else [self.system, *self.banks]
+        pages = [base + offset for base in bases
                  for offset in (0, GIB - 4096)]
         saved = {page: self.load(page, 4096) for page in pages}
         expected = {page: rng.randbytes(4096) for page in pages}
@@ -108,15 +114,16 @@ class Board(contextlib.ExitStack):
             for page in pages:
                 if self.load(page, 4096) != expected[page]:
                     raise ValueError(f"address or data mismatch at NoC address {page:#x}")
-        print(f"PASS profile={self.profile} first and last 4 KiB of system RAM and {len(self.banks)} compute banks")
+        print(f"PASS profile={self.profile} first and last 4 KiB of {len(bases)} physical GiB windows")
 
     def boot(self, path):
         size = path.stat().st_size
-        if not 0 < size <= GIB:
+        if not 0 < size <= self.capacity:
             raise ValueError("flat payload must fit in system RAM")
         with path.open("rb") as payload:
             self.stop()
-            self.store(self.first, bytes(DESCRIPTOR.size))
+            if not self.native:
+                self.store(self.first, bytes(DESCRIPTOR.size))
             offset = 0
             while block := payload.read(CHUNK):
                 self.store(self.system + offset, block)
@@ -128,6 +135,8 @@ class Board(contextlib.ExitStack):
         wait_for(lambda: self.control[2] & 2, 5, "Rocket reset release")
 
     def test(self, words, target, timeout):
+        if self.native:
+            raise ValueError("the mailbox test requires a legacy split-memory PDI; use the native RAM payload")
         rng = random.Random()
         seed, cookie = rng.getrandbits(32), rng.getrandbits(32)
         values = [rng.getrandbits(32) for _ in range(words)]
@@ -162,13 +171,13 @@ class Board(contextlib.ExitStack):
               f"engine_read_write_MiB/s={2*len(payload)*50_000_000/elapsed/(1<<20):.2f}")
 
 
-def wait_for(check, timeout, operation):
+def wait_for(check, timeout, operation, interval=0.005):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         value = check()
         if value:
             return value
-        time.sleep(0.005)
+        time.sleep(interval)
     raise TimeoutError(operation)
 
 
@@ -216,7 +225,10 @@ def main():
     sub.add_parser("info")
     sub.add_parser("stop", help="drain outstanding memory transactions and hold Rocket in reset")
     sub.add_parser("memory-test", help="check each memory window while Rocket is stopped")
-    sub.add_parser("boot").add_argument("payload", type=Path)
+    boot = sub.add_parser("boot")
+    boot.add_argument("payload", type=Path)
+    boot.add_argument("--expect", help="wait for this UART string after releasing reset")
+    boot.add_argument("--timeout", type=float, default=120)
     test = sub.add_parser("test")
     test.add_argument("--words", type=int, default=16384)
     test.add_argument("--destination", type=int, choices=[0, 1], default=1)
@@ -227,13 +239,30 @@ def main():
     with Board(args.bdf, dma=args.command in ("boot", "test", "memory-test")) as board:
         if args.command in ("boot", "stop", "memory-test", "debug"):
             board.lock_register(CONTROL)
-        if args.command == "console":
+        if args.command == "console" or (args.command == "boot" and args.expect):
             board.lock_register(CONSOLE)
         if args.command == "info":
+            if board.native:
+                print(f"profile={board.profile} RAM={'HBM' if board.profile == 3 else 'DDR4'} "
+                      f"rocket_base=0x80000000 noc_base={board.system:#x} size_GiB={board.capacity // GIB}")
+                return
             print(f"profile={board.profile} system={board.system:#x} bank0={board.first:#x} bank1={board.second:#x} "
                   f"compute_GiB={len(board.banks)}")
         elif args.command == "boot":
             board.boot(args.payload)
+            if args.expect:
+                pattern = args.expect.encode()
+                recent = bytearray()
+                def uart_match():
+                    while board.serial[2] & 1:
+                        char = bytes([board.serial[0] & 255])
+                        os.write(sys.stdout.fileno(), char)
+                        recent.extend(char)
+                        del recent[:-len(pattern)]
+                        if recent == pattern:
+                            return True
+                    return False
+                wait_for(uart_match, args.timeout, f"UART: {args.expect}", interval=0.0002)
         elif args.command == "stop":
             board.stop()
         elif args.command == "memory-test":

@@ -99,15 +99,20 @@ class Serial {
                 std::cout << static_cast<char>(byte) << std::flush;
                 if (line.find("Linux version ") != std::string::npos)
                     linux_banner = true;
-                if (byte == '\n')
+                if (byte == '\n') {
+                    if (!line.empty() && line.back() == '\r') line.pop_back();
+                    bare_pass |= line == "V80 bare RAM PASS";
+                    linux_pass |= line == "V80 Linux RAM PASS";
+                    failed |= line == "V80 bare RAM FAIL" || line == "V80 Linux RAM FAIL";
                     line.clear();
-                else
+                } else {
                     line += static_cast<char>(byte);
+                }
                 bit = -1;
             }
         }
     }
-    bool linux_banner = false;
+    bool linux_banner = false, bare_pass = false, linux_pass = false, failed = false;
 
   private:
     uint64_t next = 0;
@@ -131,27 +136,18 @@ int main(int argc, char **argv) {
     dut.uart_rx = 1;
     dut.eval();
     unsigned profile = (dut.status >> 4) & 3;
-    if (profile < 1 || profile > 3)
-        throw std::runtime_error("invalid V80 profile");
-    Memory ram(PORT(dut, mem), profile == 3 ? hbm : ddr);
-    const uint64_t bank0 = (profile == 1 ? ddr : hbm) + gib;
-    const uint64_t bank1 = profile == 1 ? ddr + 2 * gib : hbm + 17 * gib;
-    const uint64_t dataStart = profile == 2 ? hbm : bank0;
-    const uint64_t dataEnd = profile == 1 ? ddr + 3 * gib : hbm + 32 * gib;
-    Memory data(PORT(dut, data), dataStart, (dataEnd - dataStart) / gib);
+    if ((dut.status >> 8) != 0x435939 || (profile != 1 && profile != 3))
+        throw std::runtime_error("invalid native V80 profile");
+    Memory ram(PORT(dut, mem), profile == 3 ? hbm : ddr, 32);
     std::ifstream image(argv[2], std::ios::binary | std::ios::ate);
     auto bytes = image.tellg();
-    if (bytes <= 0 || bytes > static_cast<std::streamoff>(gib))
+    if (bytes <= 0 || bytes > static_cast<std::streamoff>(ram.backing.size))
         throw std::runtime_error("invalid flat payload");
     image.seekg(0);
     image.read(reinterpret_cast<char *>(ram.backing.data), bytes);
     if (!image)
         throw std::runtime_error("loading flat payload");
     Serial serial;
-    auto *mail = reinterpret_cast<uint32_t *>(data.backing.data + data.offset(bank0, true));
-    auto *input = reinterpret_cast<uint32_t *>(data.backing.data + data.offset(bank0 + 4096, true));
-    auto *output = reinterpret_cast<uint32_t *>(data.backing.data + data.offset(bank1 + 4096, true));
-    bool issued = false;
     // Allow two simulated minutes for the complete Linux initramfs and its services.
     const uint64_t max_cycles = linux_guest ? 120ULL * 50000000 : 500000000;
     for (uint64_t cycle = 0; cycle < max_cycles && !context.gotFinish(); ++cycle) {
@@ -161,38 +157,21 @@ int main(int argc, char **argv) {
             dut.control = 1;
         dut.clk = 0;
         ram.drive();
-        data.drive();
         dut.eval();
         ram.tick(!dut.aresetn);
-        data.tick(!dut.aresetn);
         context.timeInc(10000);
         dut.clk = 1;
         dut.eval();
         context.timeInc(10000);
         serial.tick(cycle, dut.uart_tx);
-        if (!issued && mail[0] == 1) {
-            for (unsigned i = 0; i < 32; ++i)
-                input[i] = i * 19;
-            mail[1] = 32;
-            mail[2] = 11;
-            mail[3] = 123;
-            mail[5] = 1;
-            mail[0] = 2;
-            issued = true;
-        }
-        if (issued && mail[0] == 3) {
-            if (mail[4] != 123 || (linux_guest && !serial.linux_banner))
-                return 1;
-            for (unsigned i = 0; i < 32; ++i)
-                if (output[i] != input[i] * 33 + 11 + i)
-                    return 1;
+        if (serial.failed)
+            throw std::runtime_error("guest RAM self-test failed");
+        if (linux_guest ? (serial.linux_banner && serial.linux_pass) : serial.bare_pass) {
             std::cout << "\nPASS profile=" << profile << " guest=" << argv[1] << " cycles=" << cycle
                       << '\n';
             dut.final();
             return 0;
         }
-        if (mail[0] == 4)
-            throw std::runtime_error("guest rejected reference computation");
     }
     std::cerr << "V80 boot or worker timed out\n";
     return 1;

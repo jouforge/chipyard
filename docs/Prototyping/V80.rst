@@ -1,105 +1,41 @@
 Running Rocket on an AMD Alveo V80
 ==================================
 
-The V80 target instantiates a 50 MHz Rocket on the Versal programmable logic.
-AMR provides the management PCIe function (PF0), CPM QDMA on the user
-function (PF1), memory controllers and NoC. The PCIe host loads a flat
-RISC-V payload into RAM, releases Rocket reset and accesses the serial
-console through PF1. Both bare-metal and Linux workloads use this path.
-On VCU118, a removable SD card can carry the boot payload. On V80, the
-host can replace the payload and restart Rocket over PCIe while AMR stays
-up. The SiFive UART and Rocket JTAG debug module are also accessible from
-the PCIe host.
+AMD AMR supplies the management function (PF0), the host DMA and control
+function (PF1), the Versal NoC and the memory controllers. The host loads
+flat RISC-V payloads through QDMA, releases the 50 MHz Rocket, and uses the
+UART or OpenOCD over PF1. Linux and bare metal use the same RAM map.
 
-SoC and board interfaces
-------------------------
+Memory configurations
+---------------------
 
 .. figure:: /_static/images/v80-interfaces.svg
-   :alt: Rocket and the reference vector master share two AXI4 memory paths into AMR. A dashed Gemmini attachment shows a possible extension. PCIe has separate DMA and control paths.
+   :alt: Rocket and native TileLink clients share the memory bus and one AXI4 port. Its backing store is selected at build time.
 
-   V80 interfaces in the default DDR4/HBM configuration. Arrows follow
-   requests. The dashed box shows where a future Gemmini could attach.
+Both configurations export one 64-bit AXI4 master from Chipyard's
+``MBUS / ExtMem``. Rocket and TileLink DMA masters share this path. Local
+peripherals and the PCIe BAR2 control registers retain their own addresses.
+Linux discovers one 32 GiB memory region starting at ``0x80000000`` in the
+generated device tree. An address is translated to its NoC address by
+subtracting the Rocket RAM base and adding the selected NoC base.
 
-The Chipyard harness exports **two AXI4 master ports**. Each carries
-64-bit data and 48-bit physical NoC addresses at 50 MHz. The address
-selects the port for a transaction from Rocket or a TileLink master.
+======================  =============  =============  ====================================
+Chipyard configuration  RAM            NoC base       AMR connection
+======================  =============  =============  ====================================
+RocketV80DDRConfig      32 GiB DDR4    0x60000000000  S08_AXI through M03_INI to the DIMM
+RocketV80HBMConfig      32 GiB HBM     0x4000000000   HBM00_AXI to pseudo-channels 0–31
+======================  =============  =============  ====================================
 
-* ``M_MEM`` is the ``ExtMem`` AXI4 memory port on the Chipyard Memory Bus
-  (``MBUS``). In the DDR4/HBM design in this branch, the ordinary PL NoC
-  initiator ``S08_AXI`` reaches the DIMM through ``M03_INI``. HBM/HBM
-  uses ``HBM00_AXI`` for its cacheable system RAM on HBM pseudo-channel 0.
-* ``M_DATA`` is the ``ExtBus`` external MMIO port attached to the System
-  Bus (``SBUS``). It serves the uncached compute windows over full AXI4.
-  DDR4/HBM uses ``HBM00_AXI`` for the 32 compute banks. HBM/HBM uses
-  ``HBM01_AXI`` for 31 banks. In DDR4/DDR4 a 2-to-1 SmartConnect joins
-  both Chipyard ports before ``S08_AXI``.
+DDR4 is the default and requires the matching 32 GiB DIMM. The HBM image
+omits the socketed DIMM controller and its startup calibration. Each successive
+GiB maps to the next HBM pseudo-channel. The soldered AMR management memory
+remains available in both designs.
 
-The stock compute engine is the reference vector TileLink master on
-``SBUS``, with control registers at ``0x40010000``. One possible Gemmini
-configuration would use Rocket's RoCC interface for commands and Gemmini's
-TileLink DMA port for data. Its DMA requests to the compute windows would
-then share ``M_DATA``. The three stock V80 configurations instantiate the
-reference vector engine.
-
-The host has its own AMR paths. PF1 QDMA reaches memory through
-``CPM_PCIE_NOC_0``. PF1 BAR2 reaches the control GPIO and UART Lite
-through ``CPM_PCIE_NOC_1``. PF0 handles card management.
-
-Choosing a memory configuration
--------------------------------
-
-=======================  ============  ==================================
-Chipyard configuration   Rocket RAM    Compute input and output
-=======================  ============  ==================================
-``RocketV80DDRConfig``   DDR4 DIMM     Two banks within the DIMM
-``RocketV80HBMConfig``   HBM           31 GiB across both HBM stacks
-``RocketV80Config``      DDR4 DIMM     32 GiB across both HBM stacks
-=======================  ============  ==================================
-
-Rocket and Linux see 1 GiB of cacheable system RAM at ``0x80000000``.
-Uncached compute banks occupy successive 1 GiB ranges starting at
-``0x100000000`` in Rocket's physical address space. On a machine
-running Linux, use the compute banks for host DMA. The kernel and Rocket's
-caches own system RAM after reset is released.
-
-======================  ===============  ==================  ==================
-Region                  Rocket address   DDR4 NoC address    HBM NoC address
-======================  ===============  ==================  ==================
-System RAM              0x80000000       0x60000000000       0x4000000000
-Compute bank 0          0x100000000      0x60040000000       0x4040000000
-Compute bank 1          0x140000000      0x60080000000       0x4440000000
-======================  ===============  ==================  ==================
-
-The two compute addresses above preserve the worker ABI. For compute bank
-``i``, Rocket uses ``0x100000000 + i * 1 GiB``. The PCIe host uses
-``0x4000000000 + pc * 1 GiB`` when compute memory is HBM. The physical
-channel ``pc`` equals ``i`` except for the following four banks.
-
-============  ========================  =======================
-Compute bank  Physical HBM channel      Controller / local PC
-============  ========================  =======================
-0             1                         0 / 1
-1             17                        8 / 1
-17            31                        15 / 1
-31            0                         0 / 0
-============  ========================  =======================
-
-DDR4/HBM exposes banks 0 through 31, ending at Rocket address
-``0x8ffffffff``. HBM/HBM exposes banks 0 through 30, ending at
-``0x8bfffffff``, and assigns physical channel 0 exclusively to cacheable
-system RAM. In both profiles, consecutive bytes within a bank stay on one pseudo-channel.
-The PCIe ``info`` command reports the available compute capacity in GiB.
-Status bit 6 identifies the expanded map. Older images expose two compute banks.
-The reference worker continues to use banks 0 and 1. Other TileLink clients
-and software can address the entire compute region. The default DDR4/HBM
-configuration keeps instruction fetch and Linux memory on DDR4 while
-the reference compute master exercises HBM. DDR4 uses DIMM controller port
-1 through AMR's ``M03_INI`` connection. In the DDR4/DDR4 profile,
-SmartConnect arbitrates the two Rocket AXI masters onto that physical port.
-Both AXI masters mark multi-beat transactions as modifiable. This allows
-the HBM NoC master unit to convert narrow incrementing bursts, including
-the 64-byte transfers from the reference compute master. See the
-`Versal NoC AXI considerations <https://docs.amd.com/r/en-US/pg313-network-on-chip/AXI-Considerations>`__.
+PF1 QDMA reaches RAM independently of Rocket's caches. Write the payload
+and run destructive memory diagnostics with Rocket held in reset. Once
+released, the guest owns all RAM. Host-side reset drops guest cache state.
+The host utility recognizes the native single-port signature and also
+supports the older split-memory images for their original commands.
 
 Building the hardware
 ---------------------
@@ -135,27 +71,17 @@ and block-design NoC solutions in the Vivado project directory structure.
 For repeated builds, ``V80_IP_CACHE`` can point to a shared Vivado IP
 synthesis cache.
 
-The S08_AXI DDR4/HBM variant needs its own static boot image. For the
-first build, activate the matching Vivado and Vitis environments and
-create the golden design and AMC firmware. Retain this generated project
-as the reference for subsequent applications.
+Build a static AMR boot image for each memory configuration. Use the
+corresponding routed checkpoint when building an independent PL application.
 
 .. code-block:: shell
 
     source env.sh
     git submodule update --init fpga/amr_vivado_designs fpga/amr
-    make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80Config \
-        generated_src_name=generated-v80-s08-golden AMR_INITIAL_DCP= v80-amr-boot
-
-Build the application in its own output directory. With the golden
-routed checkpoint, Chipyard imports the new NoC solution, runs
-``pr_verify`` and compares the application PDI parent with the reference.
-
-.. code-block:: shell
-
-    golden="$PWD/fpga/generated-v80-s08-golden/chipyard.fpga.v80.V80FPGATestHarness.RocketV80Config"
-    make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80Config \
-        generated_src_name=generated-v80-s08-app \
+    cfg=RocketV80DDRConfig  # or RocketV80HBMConfig
+    make -C fpga SUB_PROJECT=v80 CONFIG="$cfg" generated_src_name=native-golden AMR_INITIAL_DCP= v80-amr-boot
+    golden="$PWD/fpga/native-golden/chipyard.fpga.v80.V80FPGATestHarness.$cfg"
+    make -C fpga SUB_PROJECT=v80 CONFIG="$cfg" generated_src_name=native-app \
         AMR_INITIAL_DCP="$golden/v80_project/v80_base.runs/impl_1/v80_base_wrapper_routed.dcp" bitstream
 
 The normal Chipyard ``verilog`` target elaborates Rocket and writes the
@@ -165,31 +91,6 @@ configuration's ``obj/`` directory holds ``V80FPGATestHarness_pld.pdi``,
 ``v80_base_wrapper_boot.pdi``, the XSA and implementation reports. Use the
 PL PDI for volatile application loading. Check the routed timing, DRC,
 route status and ``reports/amr-compatibility.rpt`` before programming.
-
-For a board without a socketed DIMM, build a matching AMR boot design.
-This removes the socketed memory controller, DIMM pins and its boot-time
-NoC routes. AMR retains its soldered board-memory controller. The outputs
-are under ``no-dimm/obj/``.
-
-.. code-block:: shell
-
-    make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80HBMConfig V80_DIMM=0 bitstream
-
-Package the resulting static hardware with AMR management firmware.
-Activate the matching Vitis environment. The firmware builder defaults to
-the pinned ``fpga/amr`` checkout. Set ``AMR_ROOT`` to use an external
-management reference checkout.
-
-.. code-block:: shell
-
-    git submodule update --init fpga/amr
-    make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80HBMConfig V80_DIMM=0 v80-amr-boot
-
-The AMD builder produces the AMC ELF and packaged boot images in the
-configuration's ``firmware/build_amc/``. An administrator provisions the matching boot design.
-Set ``AMR_NO_DIMM_DCP`` to its original routed checkpoint when
-building a subsequent partial PDI. On a DIMM-equipped AMR shell, use the
-default ``V80_DIMM=1`` with the same HBM/HBM Rocket configuration.
 
 An existing card may already store the required AMC boot image in a
 different boot partition. Use ``ami_tool cfgmem_info -d "$pf0" -t primary``
@@ -243,89 +144,23 @@ Rescan the selected PCIe bridge and verify the original management UUID,
 active partition and queue allocation. On the validation card, the original
 OSPI partition became active and both functions rebound to their drivers.
 
-Implementation results
-----------------------
+Software and RTL validation
+---------------------------
 
-For the DDR4/HBM configuration using the ordinary PL port ``S08_AXI``,
-Vivado 2026.1.1 routed the static reference and an independently synthesized
-application at a 50 MHz SoC clock. Both expose 1 GiB of DDR4 system RAM and
-32 GiB of compute HBM. The following results are from offline implementation.
-
-========================  ==========  =========
-Design                    Setup (ns)  Hold (ns)
-========================  ==========  =========
-Static reference               1.231      0.012
-Independent application        1.402      0.019
-========================  ==========  =========
-
-Both designs had zero routing errors, unclocked endpoints and DRC errors
-or critical warnings. Each CDC report identified two CDC-11 reset fan-outs
-in the PF1 SmartConnect. The NoC comparison matched 117 routes and 79 active
-destination IDs. Vivado ``pr_verify`` reported compatible routed checkpoints.
-In this build, the packaged AMC boot image's CONFIG_MASTER unique ID and
-the independent PL PDI's parent ID were both ``0x45f8eb88``.
-
-The following table records the earlier HBM-BLI platform.
-Vivado 2026.1.1 fully routed its extended HBM designs at a 50 MHz SoC
-clock. All three had zero routing errors. The two DIMM-compatible designs
-passed ``pr_verify`` against the reference AMR checkpoint, preserving
-84 static NoC routes and 77 active destination IDs.
-
-========================  =================  ==========  =========
-System / compute          Compute HBM (GiB)  Setup (ns)  Hold (ns)
-========================  =================  ==========  =========
-DDR4 / HBM                               32       1.536      0.014
-HBM / HBM                                31       1.445      0.012
-HBM / HBM, no DIMM logic                 31       1.409      0.013
-========================  =================  ==========  =========
-
-Vivado 2026.1.1 produced the following results for the original routed
-AMR and Rocket design with two compute banks. Setup and hold are the worst
-reported slacks across all constrained clocks. The Rocket clock is 50 MHz in every row.
-
-========================  ========  ==========  =====  ==========  =========
-System / compute          CLB LUTs  Flip-flops  DSP58  Setup (ns)  Hold (ns)
-========================  ========  ==========  =====  ==========  =========
-DDR4 / DDR4                 50,614      30,344     20       1.479      0.012
-HBM / HBM                   47,036      25,058     20       1.482      0.007
-DDR4 / HBM                  47,061      25,058     20       1.455      0.011
-HBM / HBM, no DIMM logic    47,059      25,058     20       1.383      0.011
-========================  ========  ==========  =====  ==========  =========
-
-The three DIMM-compatible implementations preserve the reference AMR's
-84 NoC routes and all 77 destination IDs used by those routes. The
-no-DIMM implementation has its own boot image and PL parent ID.
-Vivado's CDC report flags two CDC-11 reset fan-outs in each design.
-Both end at the first synchronizer stage of AMD SmartConnect's separate
-PF1 clock converters for the control GPIO and console. The detailed
-paths are retained in ``reports/cdc.rpt``.
-The timing reports show zero unclocked register or latch pins. Vivado
-excludes 56 pins from maximum-delay analysis because of constant clocks
-in both the original AMR design and the four builds.
-
-Building and testing software
------------------------------
-
-From the repository root, build the flat bare-metal image and run the
-Verilator smoke test. The test requires cocotb 1.9 and cocotbext-axi 0.1.
-It runs the Rocket, applies AXI backpressure, captures the UART banner
-and checks the reference computation against software. A second payload
-reads and writes a distinct signature at both ends of every compute bank
-and checks for a load access fault at the first address beyond the window.
+The cocotb test applies AXI backpressure, checks reset draining, boots a
+Rocket probe that reads host-written signatures throughout RAM and checks
+a load fault at the upper limit. The JTAG test halts and resumes Rocket.
 
 .. code-block:: shell
 
     v80="$PWD/fpga/src/main/resources/v80"
     make -C "$v80/software" bare
-    make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80Config v80-smoke
-    make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80Config v80-jtag-smoke
-
-The JTAG test runs OpenOCD 0.12 against the simulated DTM and verifies
-halt, program-counter access and resume.
+    make -C fpga SUB_PROJECT=v80 CONFIG="$cfg" v80-smoke
+    make -C fpga SUB_PROJECT=v80 CONFIG="$cfg" v80-jtag-smoke
 
 Build OpenSBI, the RISC-V Linux kernel and the Buildroot initramfs with
-Chipyard's pinned FireMarshal. The workload starts the same compute
-worker as a service and enables the SiFive UART console. It uses Buildroot's
+Chipyard's pinned FireMarshal. The workload runs a userspace RAM self-test
+and enables the SiFive UART console. It uses Buildroot's
 individual BusyBox applets so that the nodisk initramfs retains Buildroot's
 SHA-crypt support for console login. Start with a fresh Buildroot output
 directory when switching from a build with monolithic BusyBox. Buildroot's
@@ -344,15 +179,12 @@ a matching Buildroot fragment to the FireMarshal workload's
 OpenMP the options are ``BR2_TOOLCHAIN_EXTERNAL_FORTRAN=y`` and
 ``BR2_TOOLCHAIN_EXTERNAL_OPENMP=y``.
 
-The prototype installer prints the path to ``v80-linux-bin-nodisk-flat``.
-Use that file for Linux or ``$v80/software/build/v80-bare.bin`` for bare metal.
-To boot the installed payload on the generated RTL, the native Verilator
-test uses TestChipIP's AXI memory model. It waits for the Linux UART banner
-and for the userspace worker to run a cross-bank computation.
+The prototype installer prints the path of the flat Linux payload. To
+run it with the native Verilator memory model, use the following target.
 
 .. code-block:: shell
 
-    make -C fpga SUB_PROJECT=v80 CONFIG=RocketV80Config v80-linux-smoke V80_LINUX_PAYLOAD="$payload"
+    make -C fpga SUB_PROJECT=v80 CONFIG="$cfg" v80-linux-smoke V80_LINUX_PAYLOAD="$payload"
 
 Running on the board
 --------------------
@@ -381,28 +213,19 @@ online H2C/C2H pair is ready to use.
     sudo dma-ctl "$qdma" q add idx 0 mode mm dir bi
     sudo dma-ctl "$qdma" q start idx 0 dir bi
 
-The host account needs access to the queue and the PF1 ``resource2`` mapping.
-To capture the first boot messages, open the console in a separate terminal
-before loading the payload. The console exits with Ctrl-].
+With Rocket held in reset, the host test saves, writes, checks and
+restores the first and last pages of every GiB. The bare-metal payload
+checks all 32 physical GiB through Rocket. Linux checks allocated process
+memory. Both report results over UART.
 
 .. code-block:: shell
 
     python3 "$v80/v80.py" --bdf "$pf1" info
     python3 "$v80/v80.py" --bdf "$pf1" stop
     python3 "$v80/v80.py" --bdf "$pf1" memory-test
+    python3 "$v80/v80.py" --bdf "$pf1" boot "$v80/software/build/v80-bare.bin" --expect "V80 bare RAM PASS"
+    python3 "$v80/v80.py" --bdf "$pf1" boot "$payload" --expect "V80 Linux RAM PASS"
     python3 "$v80/v80.py" --bdf "$pf1" console
-    # In the other terminal:
-    python3 "$v80/v80.py" --bdf "$pf1" boot "$payload"
-    python3 "$v80/v80.py" --bdf "$pf1" test --words 1048576 --destination 0
-    python3 "$v80/v80.py" --bdf "$pf1" test --words 1048576 --destination 1
-
-The stock FireMarshal Buildroot prototype
-uses the guest account ``root`` and password ``fpga``. On Linux, use
-``uname -a`` and ``cat /proc/iomem`` to inspect the running system.
-The host verifies each 32-bit result. It reports host-to-card and
-card-to-host MiB/s, engine cycles and aggregate engine read/write MiB/s
-at 50 MHz. Destination 0 uses disjoint buffers in one bank. Destination 1
-reads bank 0 and writes bank 1.
 
 To debug Rocket, start the PCIe-to-JTAG bridge and attach OpenOCD from
 a second terminal on the PCIe host:
@@ -411,47 +234,3 @@ a second terminal on the PCIe host:
 
     python3 "$v80/v80.py" --bdf "$pf1" debug
     openocd -f "$v80/openocd.cfg" -c 'init; halt; reg pc; resume; shutdown'
-
-Board validation
-----------------
-
-All four original two-bank implementations booted the bare-metal worker and a Linux 6.16.0
-Buildroot initramfs on an Alveo V80. Each run checked the first and last
-4 KiB of all three memory windows, halted and resumed Rocket with OpenOCD,
-logged into the Linux console and checked the running worker. Both guests
-completed single-word, burst-with-tail and 1,048,576-word requests, with
-the host checking every output word. The two large requests exercised
-the same-bank and cross-bank paths.
-
-The HBM design without DIMM logic started from its own AMC boot image
-over JTAG. Its XSA omits the socketed DDR4 controller, pins and reference
-clock. The physical DIMM remained installed during this test.
-
-The table records one Linux cross-bank run per implementation on a PCIe
-Gen4 x8 link. Each run transferred 4 MiB in each direction. The first two
-rates time the host's QDMA write and read separately. The engine rate
-counts both the 4 MiB read and the 4 MiB write over the hardware cycle
-count. This reference master processes one 64-byte burst at a time.
-
-========================  ===========  ===========  =============  ============
-System / compute          H2C (MiB/s)  C2H (MiB/s)  Engine cycles  R+W (MiB/s)
-========================  ===========  ===========  =============  ============
-DDR4 / DDR4                  1,605.72       975.12      7,302,563         54.78
-HBM / HBM                    1,399.94       859.86      3,194,852        125.20
-DDR4 / HBM                   1,705.40     1,022.39      3,194,899        125.20
-HBM / HBM, no DIMM logic     2,957.89     1,955.71      3,194,903        125.20
-========================  ===========  ===========  =============  ============
-
-Extending the platform
-----------------------
-
-``fpga/src/main/scala/v80/Configs.scala`` selects the physical memory
-layout. ``Harness.scala`` maps the system and compute AXI ports into the
-NoC, controls reset and exports Rocket's JTAG and UART. The stock
-``WithV80ReferenceVector`` config fragment attaches a TileLink master and
-its control registers at ``0x40010000``. Replace this fragment to test
-another compute architecture while retaining boot, PCIe and memory.
-PF1 BAR2 maps the four-bit run/JTAG control GPIO at offset ``0x100000``
-and UART Lite at ``0x110000``. The first 32 bytes of compute bank 0
-hold the worker mailbox. The bare-metal and Linux worker source defines
-its layout and ownership protocol.

@@ -1,13 +1,10 @@
 # Build the application in the AMD V80 segmented configuration project.
-lassign $argv platform filelist config resources image jobs dimm reference
+lassign $argv platform filelist config resources image jobs reference
 set platform [file normalize $platform]
 set resources [file normalize $resources]
 set image [file normalize $image]
 set proj_name v80_base
 source $config
-if {$dimm ni {0 1} || (!$dimm && (!$system_hbm || !$data_hbm))} {
-    error "V80_DIMM=0 requires HBM for both system RAM and compute memory"
-}
 create_project -force $proj_name v80_project -part xcv80-lsva4737-2MHP-e-S
 if {[info exists ::env(V80_IP_CACHE)] && $::env(V80_IP_CACHE) ne ""} {
     config_ip_cache -use_cache_location [file normalize $::env(V80_IP_CACHE)]
@@ -33,7 +30,7 @@ foreach {port old new} {
         error "Unexpected AMR HBM clock constraint for $port"
     }
 }
-if {!$dimm} {
+if {$use_hbm} {
     set pins [join [lsearch -all -inline -not -regexp [split $pins "\n"] \
         {get_ports "(CH0_DDR4_0_1_|sys_clk0_1_)}] "\n"]
 }
@@ -71,7 +68,7 @@ set_property include_dirs [lsort -unique $incdirs] [current_fileset]
 add_files -norecurse $resources/v80_soc.v
 source $platform/scripts/config_bd.tcl
 set noc [get_bd_cells axi_noc_cips]
-if {!$dimm} {
+if {$use_hbm} {
     # Remove the socketed DIMM and its boot-time calibration. The other
     # controller serves the soldered board memory used by AMR management.
     foreach port [get_bd_intf_pins $noc/S*_AXI] {
@@ -143,59 +140,32 @@ foreach space [get_bd_addr_spaces cips/FPD_CCI_NOC_*] {
     }
 }
 
-# The reference design uses S00_AXI through S07_AXI for the CIPS. Add a
-# regular PL initiator for DDR and use BLI initiators for HBM accesses.
-set sys_pin [expr {$system_hbm ? "HBM00_AXI" : "S08_AXI"}]
-set pins [list $sys_pin]
-set masters {soc/M_MEM}
-set targets [list [expr {$system_hbm ? "HBM0_PORT0" : "M03_INI"}]]
-if {$data_hbm} {
-    set data_pin [expr {$system_hbm ? "HBM01_AXI" : "HBM00_AXI"}]
-    lappend pins $data_pin
-    lappend masters soc/M_DATA
-    set data_targets {}
-    foreach pc $data_hbm_pcs {
-        lappend data_targets [format "HBM%d_PORT%d" [expr {$pc / 2}] [expr {2 * ($pc % 2)}]]
-    }
-    lappend targets $data_targets
-} else {
-    ip smartconnect memory_mux
-    set_property -dict {CONFIG.NUM_SI 2 CONFIG.NUM_MI 1} [get_bd_cells memory_mux]
-    wire cpu_clock/clk_out1 memory_mux/aclk
-    wire cpu_reset/peripheral_aresetn memory_mux/aresetn
-    bus soc/M_MEM memory_mux/S00_AXI
-    bus soc/M_DATA memory_mux/S01_AXI
-    set masters {memory_mux/M00_AXI}
-}
-set_property -dict [list CONFIG.NUM_SI [expr {$system_hbm ? 8 : 9}] \
-    CONFIG.NUM_HBM_BLI [expr {$system_hbm + $data_hbm}] CONFIG.NUM_CLKS 10] $noc
-if {!$system_hbm} {
-    set_property CONFIG.CATEGORY pl [get_bd_intf_pins $noc/$sys_pin]
-}
-if {$data_hbm && !$system_hbm} {
-    set_property CONFIG.PHYSICAL_LOC NOC_NMU_HBM2E_X7Y0 [get_bd_intf_pins $noc/$data_pin]
-}
-set_property CONFIG.ASSOCIATED_BUSIF [join $pins :] [get_bd_pins $noc/aclk9]
-wire cpu_clock/clk_out1 $noc/aclk9
-foreach master $masters pin $pins endpoints $targets {
+# The single Chipyard memory channel reaches the selected backing store.
+if {$use_hbm} {
+    set pin HBM00_AXI
+    set_property -dict {CONFIG.NUM_HBM_BLI 1 CONFIG.NUM_CLKS 10} $noc
     set paths {}
-    foreach endpoint $endpoints {
-        lappend paths $endpoint {read_bw {100} write_bw {100} initial_boot {false}}
+    for {set pc 0} {$pc < 32} {incr pc} {
+        lappend paths [format "HBM%d_PORT%d" [expr {$pc / 2}] [expr {2 * ($pc % 2)}]] \
+            {read_bw {100} write_bw {100} initial_boot {false}}
     }
-    set_property CONFIG.CONNECTIONS $paths [get_bd_intf_pins $noc/$pin]
-    bus $master $noc/$pin
+} else {
+    set pin S08_AXI
+    set_property -dict {CONFIG.NUM_SI 9 CONFIG.NUM_HBM_BLI 0 CONFIG.NUM_CLKS 10} $noc
+    set_property CONFIG.CATEGORY pl [get_bd_intf_pins $noc/$pin]
+    set paths {M03_INI {read_bw {100} write_bw {100} initial_boot {false}}}
 }
-foreach {src hbm} [list soc/M_MEM $system_hbm soc/M_DATA $data_hbm] {
-    if {!$hbm} {
-        map_range $src axi_noc_mc_ddr4_1/S01_INI/C1_DDR_CH2 0x60000000000 32G
-    } elseif {$src eq "soc/M_MEM"} {
-        map_range $src $noc/HBM00_AXI/HBM0_PC0 0x4000000000 1G
-    } else {
-        foreach pc $data_hbm_pcs {
-            set seg [format "%s/%s/HBM%d_PC%d" $noc $data_pin [expr {$pc / 2}] [expr {$pc % 2}]]
-            map_range $src $seg [format "0x%X" [expr {0x4000000000 + ($pc << 30)}]] 1G
-        }
+set_property CONFIG.CONNECTIONS $paths [get_bd_intf_pins $noc/$pin]
+set_property CONFIG.ASSOCIATED_BUSIF $pin [get_bd_pins $noc/aclk9]
+wire cpu_clock/clk_out1 $noc/aclk9
+bus soc/M_MEM $noc/$pin
+if {$use_hbm} {
+    for {set pc 0} {$pc < 32} {incr pc} {
+        set seg [format "%s/%s/HBM%d_PC%d" $noc $pin [expr {$pc / 2}] [expr {$pc % 2}]]
+        map_range soc/M_MEM $seg [format "0x%X" [expr {0x4000000000 + ($pc << 30)}]] 1G
     }
+} else {
+    map_range soc/M_MEM axi_noc_mc_ddr4_1/S01_INI/C1_DDR_CH2 0x60000000000 32G
 }
 validate_bd_design
 save_bd_design

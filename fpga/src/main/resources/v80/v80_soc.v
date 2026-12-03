@@ -1,6 +1,6 @@
 // Verilog module reference for the Vivado IP Integrator block design.
 module v80_soc (
-    (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF M_MEM:M_DATA, ASSOCIATED_RESET aresetn" *)
+    (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF M_MEM, ASSOCIATED_RESET aresetn" *)
     input wire clk,
     input wire aresetn,
     input wire [3:0] control,
@@ -80,88 +80,14 @@ module v80_soc (
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_MEM RRESP" *)
     input wire [1:0] mem_rresp,
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_MEM RLAST" *)
-    input wire mem_rlast,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA AWVALID" *)
-    output wire data_awvalid,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA AWREADY" *)
-    input wire data_awready,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA AWID" *)
-    output wire [3:0] data_awid,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA AWADDR" *)
-    output wire [47:0] data_awaddr,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA AWLEN" *)
-    output wire [7:0] data_awlen,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA AWSIZE" *)
-    output wire [2:0] data_awsize,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA AWBURST" *)
-    output wire [1:0] data_awburst,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA AWLOCK" *)
-    output wire data_awlock,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA AWCACHE" *)
-    output wire [3:0] data_awcache,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA AWPROT" *)
-    output wire [2:0] data_awprot,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA AWQOS" *)
-    output wire [3:0] data_awqos,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA WVALID" *)
-    output wire data_wvalid,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA WREADY" *)
-    input wire data_wready,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA WDATA" *)
-    output wire [63:0] data_wdata,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA WSTRB" *)
-    output wire [7:0] data_wstrb,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA WLAST" *)
-    output wire data_wlast,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA BVALID" *)
-    input wire data_bvalid,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA BREADY" *)
-    output wire data_bready,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA BID" *)
-    input wire [3:0] data_bid,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA BRESP" *)
-    input wire [1:0] data_bresp,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA ARVALID" *)
-    output wire data_arvalid,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA ARREADY" *)
-    input wire data_arready,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA ARID" *)
-    output wire [3:0] data_arid,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA ARADDR" *)
-    output wire [47:0] data_araddr,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA ARLEN" *)
-    output wire [7:0] data_arlen,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA ARSIZE" *)
-    output wire [2:0] data_arsize,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA ARBURST" *)
-    output wire [1:0] data_arburst,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA ARLOCK" *)
-    output wire data_arlock,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA ARCACHE" *)
-    output wire [3:0] data_arcache,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA ARPROT" *)
-    output wire [2:0] data_arprot,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA ARQOS" *)
-    output wire [3:0] data_arqos,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA RVALID" *)
-    input wire data_rvalid,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA RREADY" *)
-    output wire data_rready,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA RID" *)
-    input wire [3:0] data_rid,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA RDATA" *)
-    input wire [63:0] data_rdata,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA RRESP" *)
-    input wire [1:0] data_rresp,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_DATA RLAST" *)
-    input wire data_rlast
+    input wire mem_rlast
 );
   wire tdo;
   wire [1:0] profile;
   wire running;
 
-  // Bit 6 advertises the full HBM map on either HBM data profile.
-  assign status = {24'h435938, 1'b0, profile[1], profile, 2'b0, running, tdo};
+  // A distinct signature prevents older host tools from using split-memory addresses.
+  assign status = {24'h435939, 2'b0, profile, 2'b0, running, tdo};
 
   V80FPGATestHarness rocket (
     .clock(clk),
@@ -211,43 +137,6 @@ module v80_soc (
     .mem_r_bits_id(mem_rid),
     .mem_r_bits_data(mem_rdata),
     .mem_r_bits_resp(mem_rresp),
-    .mem_r_bits_last(mem_rlast),
-    .data_aw_valid(data_awvalid),
-    .data_aw_ready(data_awready),
-    .data_aw_bits_id(data_awid),
-    .data_aw_bits_addr(data_awaddr),
-    .data_aw_bits_len(data_awlen),
-    .data_aw_bits_size(data_awsize),
-    .data_aw_bits_burst(data_awburst),
-    .data_aw_bits_lock(data_awlock),
-    .data_aw_bits_cache(data_awcache),
-    .data_aw_bits_prot(data_awprot),
-    .data_aw_bits_qos(data_awqos),
-    .data_w_valid(data_wvalid),
-    .data_w_ready(data_wready),
-    .data_w_bits_data(data_wdata),
-    .data_w_bits_strb(data_wstrb),
-    .data_w_bits_last(data_wlast),
-    .data_b_valid(data_bvalid),
-    .data_b_ready(data_bready),
-    .data_b_bits_id(data_bid),
-    .data_b_bits_resp(data_bresp),
-    .data_ar_valid(data_arvalid),
-    .data_ar_ready(data_arready),
-    .data_ar_bits_id(data_arid),
-    .data_ar_bits_addr(data_araddr),
-    .data_ar_bits_len(data_arlen),
-    .data_ar_bits_size(data_arsize),
-    .data_ar_bits_burst(data_arburst),
-    .data_ar_bits_lock(data_arlock),
-    .data_ar_bits_cache(data_arcache),
-    .data_ar_bits_prot(data_arprot),
-    .data_ar_bits_qos(data_arqos),
-    .data_r_valid(data_rvalid),
-    .data_r_ready(data_rready),
-    .data_r_bits_id(data_rid),
-    .data_r_bits_data(data_rdata),
-    .data_r_bits_resp(data_rresp),
-    .data_r_bits_last(data_rlast)
+    .mem_r_bits_last(mem_rlast)
   );
 endmodule

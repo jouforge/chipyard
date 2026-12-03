@@ -21,7 +21,7 @@ ifeq ($(SUB_PROJECT),v80)
 	MODEL             ?= V80FPGATestHarness
 	VLOG_MODEL        ?= $(MODEL)
 	MODEL_PACKAGE     ?= chipyard.fpga.v80
-	CONFIG            ?= RocketV80Config
+	CONFIG            ?= RocketV80DDRConfig
 	CONFIG_PACKAGE    ?= chipyard.fpga.v80
 	GENERATOR_PACKAGE ?= chipyard
 	TB                ?= none
@@ -199,18 +199,11 @@ AMR_V80_BASE ?= $(sim_dir)/amr_vivado_designs/alveo_v80/platforms/v80_base
 AMR_ROOT ?= $(sim_dir)/amr
 VIVADO ?= vivado
 V80_JOBS ?= 8
-V80_DIMM ?= 1
-ifneq ($(V80_DIMM),1)
-ifneq ($(V80_DIMM),0)
-$(error V80_DIMM must be 0 or 1)
-endif
-endif
-v80_run_dir := $(build_dir)$(if $(filter 0,$(V80_DIMM)),/no-dimm)
+v80_run_dir := $(build_dir)
 v80_platform := $(abspath $(AMR_V80_BASE))
-v80_reference := $(abspath $(if $(filter 0,$(V80_DIMM)),$(AMR_NO_DIMM_DCP),$(AMR_INITIAL_DCP)))
-# The three stock names carry an independent expected ID for the RTL smoke test.
+v80_reference := $(abspath $(AMR_INITIAL_DCP))
+# The profile ID identifies the physical memory behind ExtMem.
 v80_profile_RocketV80DDRConfig := 1
-v80_profile_RocketV80Config := 2
 v80_profile_RocketV80HBMConfig := 3
 V80_EXPECT_PROFILE ?= $(v80_profile_$(CONFIG))
 .PHONY: v80-smoke v80-jtag-smoke
@@ -247,7 +240,7 @@ $(v80_run_dir)/amr-inputs: v80-build-inputs
 $(BIT_FILE): $(synth_list_f) $(v80_run_dir)/amr-inputs $(v80_amr_inputs) $(v80_reference) $(addprefix $(v80_src)/,build.tcl implement.tcl v80_soc.v lock_noc.py noc_effort.tcl jtag.xdc)
 	cd $(v80_run_dir) && $(VIVADO) -mode batch -source $(v80_src)/build.tcl \
 		-tclargs "$(v80_platform)" "$(synth_list_f)" "$(build_dir)/$(long_name).v80.tcl" \
-		"$(v80_src)" "$@" "$(V80_JOBS)" "$(V80_DIMM)" "$(v80_reference)"
+		"$(v80_src)" "$@" "$(V80_JOBS)" "$(v80_reference)"
 	test -s "$@"
 .PHONY: v80-amr-boot
 v80-amr-boot: $(BIT_FILE)
