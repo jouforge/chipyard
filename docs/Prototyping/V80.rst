@@ -246,6 +246,25 @@ OSPI partition became active and both functions rebound to their drivers.
 Implementation results
 ----------------------
 
+For the DDR4/HBM configuration using the ordinary PL port ``S08_AXI``,
+Vivado 2026.1.1 routed the static reference and an independently synthesized
+application at a 50 MHz SoC clock. Both expose 1 GiB of DDR4 system RAM and
+32 GiB of compute HBM. The following results are from offline implementation.
+
+========================  ==========  =========
+Design                    Setup (ns)  Hold (ns)
+========================  ==========  =========
+Static reference               1.231      0.012
+Independent application        1.402      0.019
+========================  ==========  =========
+
+Both designs had zero routing errors, unclocked endpoints and DRC errors
+or critical warnings. Each CDC report identified two CDC-11 reset fan-outs
+in the PF1 SmartConnect. The NoC comparison matched 117 routes and 79 active
+destination IDs. Vivado ``pr_verify`` reported compatible routed checkpoints.
+In this build, the packaged AMC boot image's CONFIG_MASTER unique ID and
+the independent PL PDI's parent ID were both ``0x45f8eb88``.
+
 The following table records the earlier HBM-BLI platform.
 Vivado 2026.1.1 fully routed its extended HBM designs at a 50 MHz SoC
 clock. All three had zero routing errors. The two DIMM-compatible designs
