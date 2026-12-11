@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import mmap
 import os
 from pathlib import Path
@@ -116,20 +117,25 @@ class Board(contextlib.ExitStack):
                     raise ValueError(f"address or data mismatch at NoC address {page:#x}")
         print(f"PASS profile={self.profile} first and last 4 KiB of {len(bases)} physical GiB windows")
 
-    def boot(self, path):
-        size = path.stat().st_size
-        if not 0 < size <= self.capacity:
-            raise ValueError("flat payload must fit in system RAM")
-        with path.open("rb") as payload:
-            self.stop()
-            if not self.native:
-                self.store(self.first, bytes(DESCRIPTOR.size))
-            offset = 0
-            while block := payload.read(CHUNK):
-                self.store(self.system + offset, block)
-                offset += len(block)
-            if offset != size:
-                raise OSError("payload size changed during upload")
+    def boot(self, path, expected_sha256=None, weights=None, weights_sha256=None):
+        images = [(path, self.system, self.capacity, expected_sha256)]
+        if weights is not None:
+            if not self.native or self.capacity != 32 * GIB or not weights_sha256 or not expected_sha256:
+                raise ValueError("external weights require native 32 GiB RAM and both build digests")
+            images = [(path, self.system, 30 * GIB, expected_sha256),
+                      (weights, self.system + 30 * GIB, 2 * GIB, weights_sha256)]
+        elif weights_sha256 is not None:
+            raise ValueError("weights digest requires a weights image")
+        for image, _, capacity, digest in images:
+            if not 0 < image.stat().st_size <= capacity:
+                raise ValueError(f"{image} does not fit the selected RAM range")
+            if digest is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+                raise ValueError("expected a 64-digit SHA-256 digest")
+        self.stop()
+        if not self.native:
+            self.store(self.first, bytes(DESCRIPTOR.size))
+        for image, address, capacity, digest in images:
+            upload(self, image, address, capacity, digest)
         self.serial[3] = 3  # reset both UART Lite FIFOs before the next boot
         self.control[0] = 1
         wait_for(lambda: self.control[2] & 2, 5, "Rocket reset release")
@@ -169,6 +175,30 @@ class Board(contextlib.ExitStack):
               f"H2C_MiB/s={len(payload)/(1<<20)/write_sec:.2f} "
               f"C2H_MiB/s={len(payload)/(1<<20)/read_sec:.2f} engine_cycles={elapsed} "
               f"engine_read_write_MiB/s={2*len(payload)*50_000_000/elapsed/(1<<20):.2f}")
+
+
+def upload(board, image, address, capacity, expected_sha256):
+    size = image.stat().st_size
+    if not 0 < size <= capacity:
+        raise ValueError(f"{image} does not fit the selected RAM range")
+    offset = 0
+    with image.open("rb") as payload:
+        while block := payload.read(CHUNK):
+            if offset + len(block) > size:
+                raise OSError("payload grew during upload")
+            board.store(address + offset, block)
+            offset += len(block)
+    if offset != size:
+        raise OSError("payload size changed during upload")
+    if expected_sha256 is not None:
+        start = time.monotonic()
+        digest = hashlib.sha256()
+        for offset in range(0, size, CHUNK):
+            digest.update(board.load(address + offset, min(CHUNK, size - offset)))
+        actual = digest.hexdigest()
+        if actual != expected_sha256.lower():
+            raise ValueError(f"QDMA image digest mismatch: {actual}; Rocket held in reset")
+        print(f"QDMA_READBACK_PASS bytes={size} sha256={actual} seconds={time.monotonic()-start:.3f}", flush=True)
 
 
 def wait_for(check, timeout, operation, interval=0.005):
@@ -227,6 +257,9 @@ def main():
     sub.add_parser("memory-test", help="check each memory window while Rocket is stopped")
     boot = sub.add_parser("boot")
     boot.add_argument("payload", type=Path)
+    boot.add_argument("--sha256", help="verify the uploaded image by QDMA readback before releasing reset")
+    boot.add_argument("--weights", type=Path, help="external model filesystem for the external Qwen workload")
+    boot.add_argument("--weights-sha256", help="build digest of the model filesystem")
     boot.add_argument("--expect", help="wait for this UART string after releasing reset")
     boot.add_argument("--timeout", type=float, default=120)
     test = sub.add_parser("test")
@@ -249,7 +282,7 @@ def main():
             print(f"profile={board.profile} system={board.system:#x} bank0={board.first:#x} bank1={board.second:#x} "
                   f"compute_GiB={len(board.banks)}")
         elif args.command == "boot":
-            board.boot(args.payload)
+            board.boot(args.payload, args.sha256, args.weights, args.weights_sha256)
             if args.expect:
                 pattern = args.expect.encode()
                 recent = bytearray()

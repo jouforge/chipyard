@@ -264,7 +264,10 @@ checks every output element.
     make -C fpga SUB_PROJECT=v80 CONFIG="$cfg" generated_src_name=native-app \
       AMR_INITIAL_DCP="$golden/v80_project/v80_base.runs/impl_1/v80_base_wrapper_routed.dcp" bitstream
 
-The Linux workload runs Qwen3.5-0.8B with pinned llama.cpp and Q4_0 weights.
+For deployment with separate model weights and accelerated FFN, attention and
+vocabulary projections, use :ref:`v80-external-qwen`.
+
+The regression workload runs Qwen3.5-0.8B with pinned llama.cpp and Q4_0 weights.
 Gemmini computes the signed integer products for the recurrent layers'
 ``ssm_alpha`` and ``ssm_beta`` projections. Rocket quantizes the input and
 combines the scaled partial sums. The remaining model operators run on
@@ -314,3 +317,151 @@ The two decode steps averaged 0.00517 tokens/s. The full run from host image
 upload through guest exit took 2,193.471 s. Before inference, 1,004.092 s
 elapsed between the guest RAM check and completion of the 563,036,064-byte
 weight file's SHA-256 check. These measurements cover one short text prompt.
+
+Resident inference and operator timing
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The resident workload loads the model and context once, then reads one text
+command per line over the guest console. It uses the same FPGA image, GGUF
+and three-token greedy decoding limit as the regression workload. Build it
+in a separate workload directory using the fourth argument to
+``workload.sh``. After FireMarshal flattens the image, record its digest in
+the build environment and use that digest on the PCIe host.
+
+.. code-block:: shell
+
+    "$q/workload.sh" "$out/resident" "$gguf" "$out/rv/v80-qwen" resident
+    software/firemarshal/marshal -d build "$out/resident/workload.json"
+    software/firemarshal/marshal -d install -t prototype "$out/resident/workload.json"
+    image="$PWD/software/firemarshal/images/prototype/v80-native-qwen-resident/v80-native-qwen-resident-bin-nodisk-flat"
+    sha256sum "$image" > "$out/resident/image.sha256"
+    read -r digest _ < "$out/resident/image.sha256"
+    python3 "$v80/v80.py" --bdf "$pf1" boot "$image" --sha256 "$digest" --timeout 900 --expect QWEN_RESIDENT_READY
+    python3 "$v80/v80.py" --bdf "$pf1" console
+
+The workload builder verifies the pinned GGUF before packaging it. The
+resident guest delegates deployment verification to the host. The verified
+boot command reads the entire uploaded image back through QDMA and compares
+its SHA-256 with the build digest while Rocket is held in reset. A mismatch
+leaves Rocket stopped. The default regression workload retains its in-guest
+weight check.
+
+At the console, enter ``NEW 2+2=`` for an independent request. A subsequent
+``NEW`` clears the previous sequence's KV and recurrent state. ``CONT +``
+appends text to the previous raw token sequence, including the last sampled
+token. Each request must fit within the configured 64-token context.
+``QUIT`` releases the model and returns control to Linux startup.
+
+The resident workload enables ``--profile``. The same option can be passed to
+a standalone ``v80-qwen`` invocation. For each forward pass, ``OP_TIME``
+reports elapsed microseconds and call counts by ggml operation, with
+matrix multiplications grouped by weight name. Fused work is charged to its
+first node. ``OP_TOTAL node_us`` sums the groups. The ``tile_call_us``
+field measures time inside the tile call, including dispatch and the final
+fence. It is already included in the two recurrent projection groups.
+``FIRST_TOKEN request_s`` includes request preparation and the first forward
+pass inside the resident process.
+
+On the 32 GiB HBM configuration at 50 MHz, QDMA read back and verified the
+609,771,016-byte resident image in 1.219 s. A deliberately incorrect digest
+left Rocket in reset. The Linux RAM check completed 129.922 s after upload
+started, and the resident process was ready at 257.358 s. The host issued
+two independent ``NEW 2+2=`` requests to that process. Both returned token
+IDs ``19 198 17``. From the start of upload, the first token arrived at
+779.847 s, compared with 1,794.965 s for the earlier in-guest SHA-256 run.
+The second request took 522.865 s from sending the command to its first token.
+
+=================================  ===================  =======================
+Measured operation                 Prefill (s)          Per decode token (s)
+=================================  ===================  =======================
+FFN up, gate and down projections  221.266              56.434
+Vocabulary output projection        70.546              70.587
+Other recurrent layer projections  158.389              40.423
+Attention projections               36.985               9.439
+Offloaded recurrent gates            0.470               0.302
+Other ggml nodes                    34.299              10.868
+Outside timed nodes                  0.439               0.355
+Total forward                      522.395              188.408
+=================================  ===================  =======================
+
+Prefill is the mean of two four-token prompts. Decode is the mean of the
+four subsequent one-token steps. The two gate groups include a mean of
+0.033 s per decode step in tile calls. The resident image still packages
+the GGUF inside the Linux initramfs.
+:download:`Download timings for all six forward passes <v80-qwen-operators.csv>`.
+
+.. _v80-external-qwen:
+
+External weights and Gemmini matrix projections
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The external workload boots a small Linux image and mounts the model read-only
+from a second QDMA payload. It uses the same Rocket and Gemmini FPGA image as
+the resident workload. In the workload's device tree, the first 30 GiB of the
+native 32 GiB memory belong to Linux. The last 2 GiB, starting at Rocket
+physical address ``0x800000000``, are described as a ``pmem-region``. Linux
+exposes this RAM through ``/dev/pmem0``. Reload the model filesystem after
+reprogramming the FPGA or losing power.
+
+The host packer reads the pinned GGUF and reorders its wide Q4_0 and Q8_0
+matrices into groups of 32 input elements by 128 output channels. It preserves
+the signed quantized values and each 32-element block's original scale.
+The 16-column Gemmini array handles eight column tiles per dispatch. The same
+weights serve up to 16 input rows per dispatch. The GGUF provides the
+tokenizer, input embeddings and tensors used by the software path. Linux
+maps it on demand. The workload builder needs ``mke2fs``, ``dtc``,
+``fdtget`` and ``fdtput``.
+
+.. code-block:: shell
+
+    ext="$out/external"
+    # dts is the generated .dts from the native 32 GiB Gemmini configuration.
+    "$q/workload.sh" "$ext" "$gguf" "$out/rv/v80-qwen" external "$dts" "$out/host/v80-pack-weights"
+    V80_PACKED_WEIGHTS="$ext/weights/matrices.bin" "$out/host/v80-qwen" "$ext/weights/model.gguf"
+    software/firemarshal/marshal -d build "$ext/workload.json"
+    software/firemarshal/marshal -d install -t prototype "$ext/workload.json"
+    image="$PWD/software/firemarshal/images/prototype/v80-native-qwen-external/v80-native-qwen-external-bin-nodisk-flat"
+    sha256sum "$image" > "$ext/linux.sha256"
+    read -r linux_digest _ < "$ext/linux.sha256"
+    read -r weights_digest _ < "$ext/weights.sha256"
+    python3 "$v80/v80.py" --bdf "$pf1" boot "$image" --sha256 "$linux_digest" \
+      --weights "$ext/weights.ext2" --weights-sha256 "$weights_digest" --timeout 900 --expect QWEN_RESIDENT_READY
+    python3 "$v80/v80.py" --bdf "$pf1" console
+
+Both payloads are read back through QDMA and verified before Rocket starts.
+Subsequent ``NEW`` and ``CONT`` requests reuse the mounted weights and model
+process. Rocket handles activation quantization, block scaling, accumulation
+across quantization blocks, and the non-matrix operators. The host reference
+checks each offloaded projection output against ggml's original GGUF dot
+product. The ``PACKED`` line counts wide matrix calls and dispatches. The
+``TOKEN`` line reports the two narrow recurrent gates separately.
+
+On the 50 MHz HBM board, two independent ``NEW 2+2=`` requests produced the
+token IDs ``19 198 17``. Each forward pass recorded 151 wide projections
+(72 FFN, 54 recurrent-layer, 24 attention and one vocabulary output), 183,424
+wide dispatches and the original 36 narrow gate projections. The following
+times use host-observed UART arrivals, except for the decode and operator
+rows, which average guest timings over four one-token decode steps.
+
+.. csv-table::
+   :header: "Measurement", "Embedded resident (s)", "External + Gemmini (s)"
+
+   "Upload start to verified reset release", "1.611", "5.298"
+   "Upload start to Linux /init", "108.069", "54.881"
+   "Upload start to model ready", "257.358", "197.848"
+   "Upload start to first token", "779.847", "366.487"
+   "Upload start to third token", "1,156.692", "474.167"
+   "Second request to first token", "522.865", "104.767"
+   "Second request to third token", "899.717", "212.442"
+   "Mean single-token decode", "188.408", "53.819"
+   "FFN projections per decode token", "56.434", "14.887"
+   "Vocabulary projection per decode token", "70.587", "13.816"
+
+The Linux image shrank from 609,771,016 to 45,637,128 bytes. The separate
+1.5 GiB model filesystem contains the original GGUF and 845,238,336 bytes of
+packed matrices and metadata. This increases total cold transfer size.
+QDMA readback took 0.105 s for Linux and 3.535 s for the model filesystem.
+The first four-token forward took 168.609 s and the second took 104.226 s
+with the model already resident. The timings start at image upload or request
+submission and exclude JTAG programming and offline matrix packing.
+:download:`Download the six forward-pass profiles <v80-qwen-external-operators.csv>`.
